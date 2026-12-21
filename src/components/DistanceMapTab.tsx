@@ -13,6 +13,9 @@ import {
   X,
   RotateCcw,
   AlertCircle,
+  Truck,
+  Bookmark,
+  Check,
 } from "lucide-react";
 
 export interface MapPoint {
@@ -24,7 +27,10 @@ export interface MapPoint {
 export interface RouteResult {
   distanceKm: number;
   durationMin: number;
-  coordinates: [number, number][]; // [lat, lon] pairs for Leaflet
+  coordinates: [number, number][]; // [lat, lon] pairs for Leaflet (Pickup -> Drop-off)
+  deadheadKm: number;
+  deadheadMin: number;
+  deadheadCoordinates?: [number, number][]; // [lat, lon] pairs for Base -> Pickup
   isFallback?: boolean;
 }
 
@@ -36,18 +42,22 @@ interface SearchSuggestion {
 }
 
 interface DistanceMapTabProps {
+  base: MapPoint | null;
   pickup: MapPoint | null;
   dropoff: MapPoint | null;
   route: RouteResult | null;
+  onBaseChange: (point: MapPoint | null) => void;
   onPickupChange: (point: MapPoint | null) => void;
   onDropoffChange: (point: MapPoint | null) => void;
   onRouteChange: (route: RouteResult | null) => void;
-  onApplyDistance: (km: number) => void;
+  onApplyDistance: (towKm: number, deadheadKm: number) => void;
   currentCalculatorKm: number;
+  freeDeadheadKm: number;
 }
 
 const BRISBANE_CENTER: [number, number] = [-27.4698, 153.0251];
 const AUSTRALIA_BBOX = "112.9,-43.7,153.7,-10.0"; // minLon,minLat,maxLon,maxLat
+export const DEFAULT_BASE_STORAGE_KEY = "ktt_default_base_location";
 
 const roundOneDecimal = (n: number) => Math.round(n * 10) / 10;
 
@@ -72,7 +82,7 @@ function formatDuration(minutes: number): string {
   return mins > 0 ? `${hrs} hr ${mins} min` : `${hrs} hr`;
 }
 
-function createPinIcon(letter: "A" | "B", bgColor: string) {
+function createPinIcon(letter: "T" | "A" | "B", bgColor: string) {
   return L.divIcon({
     className: "ktt-map-pin",
     html: `
@@ -187,8 +197,15 @@ async function reverseGeocode(lat: number, lon: number): Promise<string> {
   return `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
 }
 
-async function fetchDrivingRoute(pickup: MapPoint, dropoff: MapPoint, signal?: AbortSignal): Promise<RouteResult> {
-  const url = `https://router.project-osrm.org/route/v1/driving/${pickup.lon},${pickup.lat};${dropoff.lon},${dropoff.lat}?overview=full&geometries=geojson`;
+interface LegResult {
+  distanceKm: number;
+  durationMin: number;
+  coordinates: [number, number][];
+  isFallback: boolean;
+}
+
+async function fetchDrivingLeg(from: MapPoint, to: MapPoint, signal?: AbortSignal): Promise<LegResult> {
+  const url = `https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=full&geometries=geojson`;
   try {
     const res = await fetch(url, { signal });
     if (res.ok) {
@@ -211,48 +228,64 @@ async function fetchDrivingRoute(pickup: MapPoint, dropoff: MapPoint, signal?: A
   }
 
   // Graceful fallback if OSRM demo server is temporarily unreachable
-  const straightKm = haversineKm(pickup, dropoff);
+  const straightKm = haversineKm(from, to);
   const estRoadKm = roundOneDecimal(straightKm * 1.25);
   return {
     distanceKm: estRoadKm,
     durationMin: (estRoadKm / 55) * 60,
     coordinates: [
-      [pickup.lat, pickup.lon],
-      [dropoff.lat, dropoff.lon],
+      [from.lat, from.lon],
+      [to.lat, to.lon],
     ],
     isFallback: true,
   };
 }
 
 export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
+  base,
   pickup,
   dropoff,
   route,
+  onBaseChange,
   onPickupChange,
   onDropoffChange,
   onRouteChange,
   onApplyDistance,
   currentCalculatorKm,
+  freeDeadheadKm,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
+  const baseMarkerRef = useRef<L.Marker | null>(null);
   const pickupMarkerRef = useRef<L.Marker | null>(null);
   const dropoffMarkerRef = useRef<L.Marker | null>(null);
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
 
+  const [baseQuery, setBaseQuery] = useState(base?.label ?? "");
   const [pickupQuery, setPickupQuery] = useState(pickup?.label ?? "");
   const [dropoffQuery, setDropoffQuery] = useState(dropoff?.label ?? "");
+
+  const [baseSuggestions, setBaseSuggestions] = useState<SearchSuggestion[]>([]);
   const [pickupSuggestions, setPickupSuggestions] = useState<SearchSuggestion[]>([]);
   const [dropoffSuggestions, setDropoffSuggestions] = useState<SearchSuggestion[]>([]);
-  const [activeField, setActiveField] = useState<"pickup" | "dropoff" | null>(null);
-  const [pinTarget, setPinTarget] = useState<"pickup" | "dropoff">("pickup");
+
+  const [activeField, setActiveField] = useState<"base" | "pickup" | "dropoff" | null>(null);
+  const [pinTarget, setPinTarget] = useState<"base" | "pickup" | "dropoff">("pickup");
+
+  const [isSearchingBase, setIsSearchingBase] = useState(false);
   const [isSearchingPickup, setIsSearchingPickup] = useState(false);
   const [isSearchingDropoff, setIsSearchingDropoff] = useState(false);
+
   const [isRouting, setIsRouting] = useState(false);
-  const [isLocating, setIsLocating] = useState(false);
+  const [locatingTarget, setLocatingTarget] = useState<"base" | "pickup" | null>(null);
+  const [baseSavedNotice, setBaseSavedNotice] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  // Sync text inputs when pickup/dropoff change externally (e.g., swap or map click)
+  // Sync text inputs when points change externally
+  useEffect(() => {
+    setBaseQuery(base?.label ?? "");
+  }, [base?.label]);
+
   useEffect(() => {
     setPickupQuery(pickup?.label ?? "");
   }, [pickup?.label]);
@@ -261,18 +294,19 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
     setDropoffQuery(dropoff?.label ?? "");
   }, [dropoff?.label]);
 
-  // Keep pinTarget intuitive: once pickup is set and dropoff isn't, default next map click to dropoff
+  // Intuitive next pin target
   useEffect(() => {
     if (pickup && !dropoff) {
       setPinTarget("dropoff");
-    } else if (!pickup) {
+    } else if (!pickup && pinTarget === "dropoff") {
       setPinTarget("pickup");
     }
   }, [pickup, dropoff]);
 
-  // Latest pinTarget ref for Leaflet click handler
   const pinTargetRef = useRef(pinTarget);
   pinTargetRef.current = pinTarget;
+  const onBaseRef = useRef(onBaseChange);
+  onBaseRef.current = onBaseChange;
   const onPickupRef = useRef(onPickupChange);
   onPickupRef.current = onPickupChange;
   const onDropoffRef = useRef(onDropoffChange);
@@ -303,7 +337,11 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
         lon: lng,
         label: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
       };
-      if (target === "pickup") {
+      if (target === "base") {
+        onBaseRef.current(tempPoint);
+        const resolved = await reverseGeocode(lat, lng);
+        onBaseRef.current({ lat, lon: lng, label: resolved });
+      } else if (target === "pickup") {
         onPickupRef.current(tempPoint);
         const resolved = await reverseGeocode(lat, lng);
         onPickupRef.current({ lat, lon: lng, label: resolved });
@@ -316,7 +354,6 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
 
     mapInstanceRef.current = map;
 
-    // Ensure proper sizing after mount
     const resizeTimer = window.setTimeout(() => {
       map.invalidateSize();
     }, 150);
@@ -325,11 +362,38 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
       window.clearTimeout(resizeTimer);
       map.remove();
       mapInstanceRef.current = null;
+      baseMarkerRef.current = null;
       pickupMarkerRef.current = null;
       dropoffMarkerRef.current = null;
       routeLayerRef.current = null;
     };
   }, []);
+
+  // Debounced autocomplete for Base / Truck Location
+  useEffect(() => {
+    if (activeField !== "base") return;
+    if (baseQuery.trim().length < 3) {
+      setBaseSuggestions([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setIsSearchingBase(true);
+      try {
+        const results = await searchPlaces(baseQuery, controller.signal);
+        setBaseSuggestions(results);
+      } catch (err: any) {
+        if (err?.name !== "AbortError") setBaseSuggestions([]);
+      } finally {
+        setIsSearchingBase(false);
+      }
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [baseQuery, activeField]);
 
   // Debounced autocomplete for Pickup
   useEffect(() => {
@@ -383,10 +447,32 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
     };
   }, [dropoffQuery, activeField]);
 
-  // Update markers & fetch route whenever pickup or dropoff changes
+  // Update markers & fetch driving legs whenever base, pickup, or dropoff changes
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
+
+    // Base / Truck marker
+    if (base) {
+      if (!baseMarkerRef.current) {
+        const marker = L.marker([base.lat, base.lon], {
+          icon: createPinIcon("T", "#D08770"),
+          draggable: true,
+        }).addTo(map);
+        marker.on("dragend", async () => {
+          const pos = marker.getLatLng();
+          const label = await reverseGeocode(pos.lat, pos.lng);
+          onBaseRef.current({ lat: pos.lat, lon: pos.lng, label });
+        });
+        baseMarkerRef.current = marker;
+      } else {
+        baseMarkerRef.current.setLatLng([base.lat, base.lon]);
+      }
+      baseMarkerRef.current.bindTooltip("Truck / Base (drag to adjust)", { direction: "top", offset: [0, -28] });
+    } else if (baseMarkerRef.current) {
+      baseMarkerRef.current.remove();
+      baseMarkerRef.current = null;
+    }
 
     // Pickup marker
     if (pickup) {
@@ -432,30 +518,37 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
       dropoffMarkerRef.current = null;
     }
 
-    // Single marker focus
-    if (pickup && !dropoff) {
-      map.setView([pickup.lat, pickup.lon], Math.max(map.getZoom(), 13));
+    // Focus single points if tow pair isn't complete yet
+    if (!pickup || !dropoff) {
       onRouteChange(null);
-      return;
-    }
-    if (!pickup && dropoff) {
-      map.setView([dropoff.lat, dropoff.lon], Math.max(map.getZoom(), 13));
-      onRouteChange(null);
-      return;
-    }
-    if (!pickup && !dropoff) {
-      onRouteChange(null);
+      const focusPoint = pickup || dropoff || base;
+      if (focusPoint) {
+        map.setView([focusPoint.lat, focusPoint.lon], Math.max(map.getZoom(), 12));
+      }
       return;
     }
 
-    // Both pickup and dropoff set: calculate driving route via OSRM
+    // Both pickup and dropoff set: calculate tow leg (+ optional base -> pickup deadhead leg)
     const controller = new AbortController();
     setIsRouting(true);
     setStatusMessage(null);
 
-    fetchDrivingRoute(pickup, dropoff, controller.signal)
-      .then((res) => {
-        onRouteChange(res);
+    const promises: [Promise<LegResult>, Promise<LegResult | null>] = [
+      fetchDrivingLeg(pickup, dropoff, controller.signal),
+      base ? fetchDrivingLeg(base, pickup, controller.signal) : Promise.resolve(null),
+    ];
+
+    Promise.all(promises)
+      .then(([towLeg, deadheadLeg]) => {
+        onRouteChange({
+          distanceKm: towLeg.distanceKm,
+          durationMin: towLeg.durationMin,
+          coordinates: towLeg.coordinates,
+          deadheadKm: deadheadLeg ? deadheadLeg.distanceKm : 0,
+          deadheadMin: deadheadLeg ? deadheadLeg.durationMin : 0,
+          deadheadCoordinates: deadheadLeg ? deadheadLeg.coordinates : undefined,
+          isFallback: towLeg.isFallback || Boolean(deadheadLeg?.isFallback),
+        });
       })
       .catch((err) => {
         if (err?.name !== "AbortError") {
@@ -469,9 +562,9 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
     return () => {
       controller.abort();
     };
-  }, [pickup?.lat, pickup?.lon, dropoff?.lat, dropoff?.lon]);
+  }, [base?.lat, base?.lon, pickup?.lat, pickup?.lon, dropoff?.lat, dropoff?.lon]);
 
-  // Draw route polyline whenever route changes
+  // Draw route polylines whenever route changes
   useEffect(() => {
     const map = mapInstanceRef.current;
     const layerGroup = routeLayerRef.current;
@@ -480,7 +573,28 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
     layerGroup.clearLayers();
     if (!route || route.coordinates.length < 2) return;
 
-    // Soft dark casing + bright Nord Frost route line
+    const bounds = L.latLngBounds([]);
+
+    // 1. Optional deadhead leg (Base -> Pickup) in dashed Nord Aurora orange
+    if (route.deadheadCoordinates && route.deadheadCoordinates.length >= 2) {
+      L.polyline(route.deadheadCoordinates, {
+        color: "#2E3440",
+        weight: 6,
+        opacity: 0.25,
+        dashArray: "8, 8",
+      }).addTo(layerGroup);
+
+      const deadheadLine = L.polyline(route.deadheadCoordinates, {
+        color: "#D08770",
+        weight: 4,
+        opacity: 0.95,
+        dashArray: "8, 8",
+      }).addTo(layerGroup);
+
+      bounds.extend(deadheadLine.getBounds());
+    }
+
+    // 2. Loaded tow leg (Pickup -> Drop-off) in solid Nord Frost blue
     L.polyline(route.coordinates, {
       color: "#2E3440",
       weight: 7,
@@ -488,37 +602,56 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
       dashArray: route.isFallback ? "8, 8" : undefined,
     }).addTo(layerGroup);
 
-    const mainLine = L.polyline(route.coordinates, {
+    const towLine = L.polyline(route.coordinates, {
       color: "#5E81AC",
       weight: 4.5,
       opacity: 0.95,
       dashArray: route.isFallback ? "8, 8" : undefined,
     }).addTo(layerGroup);
 
-    map.fitBounds(mainLine.getBounds(), { padding: [44, 44], maxZoom: 15 });
+    bounds.extend(towLine.getBounds());
+
+    if (bounds.isValid()) {
+      map.fitBounds(bounds, { padding: [44, 44], maxZoom: 15 });
+    }
   }, [route]);
 
-  const handleUseMyLocation = () => {
+  const handleUseMyLocation = (target: "base" | "pickup") => {
     if (!navigator.geolocation) {
       setStatusMessage("Location services are not available in this browser.");
       return;
     }
-    setIsLocating(true);
+    setLocatingTarget(target);
     setStatusMessage(null);
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         const { latitude, longitude } = pos.coords;
         const label = await reverseGeocode(latitude, longitude);
-        onPickupChange({ lat: latitude, lon: longitude, label });
+        if (target === "base") {
+          onBaseChange({ lat: latitude, lon: longitude, label });
+        } else {
+          onPickupChange({ lat: latitude, lon: longitude, label });
+        }
         setActiveField(null);
-        setIsLocating(false);
+        setLocatingTarget(null);
       },
       () => {
         setStatusMessage("Could not access GPS location. Please type an address or tap the map.");
-        setIsLocating(false);
+        setLocatingTarget(null);
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );
+  };
+
+  const handleSaveDefaultBase = () => {
+    if (!base) return;
+    try {
+      localStorage.setItem(DEFAULT_BASE_STORAGE_KEY, JSON.stringify(base));
+      setBaseSavedNotice(true);
+      window.setTimeout(() => setBaseSavedNotice(false), 2000);
+    } catch {
+      // Ignore storage errors in private browsing
+    }
   };
 
   const handleSwap = () => {
@@ -528,7 +661,7 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
     onDropoffChange(prevPickup);
   };
 
-  const handleClearAll = () => {
+  const handleClearRoute = () => {
     onPickupChange(null);
     onDropoffChange(null);
     onRouteChange(null);
@@ -538,19 +671,28 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
     setDropoffSuggestions([]);
     setStatusMessage(null);
     setPinTarget("pickup");
-    mapInstanceRef.current?.setView(BRISBANE_CENTER, 11);
+    if (base) {
+      mapInstanceRef.current?.setView([base.lat, base.lon], 11);
+    } else {
+      mapInstanceRef.current?.setView(BRISBANE_CENTER, 11);
+    }
   };
 
-  const handleDirectSearch = async (field: "pickup" | "dropoff") => {
-    const q = field === "pickup" ? pickupQuery : dropoffQuery;
+  const handleDirectSearch = async (field: "base" | "pickup" | "dropoff") => {
+    const q = field === "base" ? baseQuery : field === "pickup" ? pickupQuery : dropoffQuery;
     if (q.trim().length < 2) return;
-    if (field === "pickup") setIsSearchingPickup(true);
+    if (field === "base") setIsSearchingBase(true);
+    else if (field === "pickup") setIsSearchingPickup(true);
     else setIsSearchingDropoff(true);
+
     try {
       const results = await searchPlaces(q);
       if (results.length > 0) {
         const first = results[0];
-        if (field === "pickup") {
+        if (field === "base") {
+          onBaseChange({ lat: first.lat, lon: first.lon, label: first.label });
+          setBaseSuggestions([]);
+        } else if (field === "pickup") {
           onPickupChange({ lat: first.lat, lon: first.lon, label: first.label });
           setPickupSuggestions([]);
         } else {
@@ -562,15 +704,133 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
         setStatusMessage(`No Australian address found for "${q}". Try adding a suburb or postcode.`);
       }
     } finally {
-      if (field === "pickup") setIsSearchingPickup(false);
+      if (field === "base") setIsSearchingBase(false);
+      else if (field === "pickup") setIsSearchingPickup(false);
       else setIsSearchingDropoff(false);
     }
   };
 
+  const billableDeadheadKm = route ? roundOneDecimal(Math.max(0, route.deadheadKm - freeDeadheadKm)) : 0;
+
   return (
     <div className="flex-1 flex flex-col bg-nord-6">
       {/* Controls & Address Search Bar */}
-      <div className="p-4 sm:p-6 md:px-10 md:py-6 bg-nord-5/70 border-b border-nord-4 space-y-4">
+      <div className="p-4 sm:p-6 md:px-10 md:py-5 bg-nord-5/70 border-b border-nord-4 space-y-3">
+        {/* Optional Row 1: Truck / Base Starting Location (for deadhead / travel to pickup) */}
+        <div className="relative">
+          <div className="bg-white rounded-xl border border-nord-4 p-3 sm:px-3.5 sm:py-2.5 focus-within:border-[#D08770] transition-colors shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-[#B8684F] flex items-center gap-1.5">
+                <span className="w-4 h-4 rounded-full bg-[#D08770] text-nord-6 text-[10px] font-extrabold inline-flex items-center justify-center">
+                  T
+                </span>
+                Truck / Base Location
+                <span className="text-[10px] font-medium normal-case tracking-normal text-nord-3/75">
+                  (optional — calculates travel to pickup, first {freeDeadheadKm}km free)
+                </span>
+              </label>
+              <div className="flex items-center gap-3">
+                {base && (
+                  <button
+                    type="button"
+                    onClick={handleSaveDefaultBase}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-nord-3 hover:text-nord-0 transition-colors cursor-pointer"
+                    title="Save this location as your default depot/base"
+                  >
+                    {baseSavedNotice ? (
+                      <>
+                        <Check size={12} className="text-nord-green-dark" />
+                        <span className="text-nord-green-dark">Saved</span>
+                      </>
+                    ) : (
+                      <>
+                        <Bookmark size={12} />
+                        <span>Save Default</span>
+                      </>
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleUseMyLocation("base")}
+                  disabled={locatingTarget !== null}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B8684F] hover:text-nord-0 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {locatingTarget === "base" ? (
+                    <Loader2 size={12} className="animate-spin" />
+                  ) : (
+                    <LocateFixed size={12} />
+                  )}
+                  Use GPS
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Truck size={14} className="text-[#D08770] shrink-0" />
+              <input
+                type="text"
+                value={baseQuery}
+                onFocus={() => setActiveField("base")}
+                onChange={(e) => {
+                  setBaseQuery(e.target.value);
+                  setActiveField("base");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleDirectSearch("base");
+                  }
+                }}
+                placeholder="Leave blank for local jobs, or enter your truck/depot location..."
+                className="w-full text-sm font-semibold text-nord-0 bg-transparent border-none focus:ring-0 p-0 outline-none placeholder:text-nord-3/50"
+              />
+              {isSearchingBase && <Loader2 size={15} className="text-[#D08770] animate-spin shrink-0" />}
+              {baseQuery && !isSearchingBase && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBaseQuery("");
+                    onBaseChange(null);
+                    setBaseSuggestions([]);
+                  }}
+                  className="text-nord-3/60 hover:text-nord-0 cursor-pointer shrink-0"
+                  aria-label="Clear base location"
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {activeField === "base" && baseSuggestions.length > 0 && (
+            <ul className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-nord-4 rounded-xl shadow-lg z-[1000] overflow-hidden divide-y divide-nord-5">
+              {baseSuggestions.map((s, idx) => (
+                <li key={`${s.lat}-${s.lon}-${idx}`}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onBaseChange({ lat: s.lat, lon: s.lon, label: s.label });
+                      setBaseQuery(s.label);
+                      setBaseSuggestions([]);
+                      setActiveField(null);
+                    }}
+                    className="w-full text-left px-3.5 py-2.5 hover:bg-nord-6 transition-colors flex items-start gap-2.5 cursor-pointer"
+                  >
+                    <Truck size={15} className="text-[#D08770] shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-nord-0 truncate">{s.label}</p>
+                      {s.sublabel && (
+                        <p className="text-[11px] text-nord-3 truncate">{s.sublabel}</p>
+                      )}
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {/* Row 2: Pickup (A) & Drop-off (B) */}
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_auto_1fr] gap-3 items-start">
           {/* Pickup Input */}
           <div className="relative">
@@ -584,11 +844,11 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
                 </label>
                 <button
                   type="button"
-                  onClick={handleUseMyLocation}
-                  disabled={isLocating}
+                  onClick={() => handleUseMyLocation("pickup")}
+                  disabled={locatingTarget !== null}
                   className="inline-flex items-center gap-1 text-[11px] font-semibold text-nord-10 hover:text-nord-0 transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  {isLocating ? (
+                  {locatingTarget === "pickup" ? (
                     <Loader2 size={12} className="animate-spin" />
                   ) : (
                     <LocateFixed size={12} />
@@ -632,7 +892,6 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
               </div>
             </div>
 
-            {/* Pickup Autocomplete Dropdown */}
             {activeField === "pickup" && pickupSuggestions.length > 0 && (
               <ul className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-nord-4 rounded-xl shadow-lg z-[1000] overflow-hidden divide-y divide-nord-5">
                 {pickupSuggestions.map((s, idx) => (
@@ -724,7 +983,6 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
               </div>
             </div>
 
-            {/* Drop-off Autocomplete Dropdown */}
             {activeField === "dropoff" && dropoffSuggestions.length > 0 && (
               <ul className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-nord-4 rounded-xl shadow-lg z-[1000] overflow-hidden divide-y divide-nord-5">
                 {dropoffSuggestions.map((s, idx) => (
@@ -755,10 +1013,21 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
         </div>
 
         {/* Map Tap Mode Toggle + Clear */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="text-nord-3 font-medium">Tap map to drop pin:</span>
             <div className="inline-flex rounded-lg bg-white border border-nord-4 p-0.5">
+              <button
+                type="button"
+                onClick={() => setPinTarget("base")}
+                className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                  pinTarget === "base"
+                    ? "bg-[#D08770] text-nord-6"
+                    : "text-nord-3 hover:text-nord-0"
+                }`}
+              >
+                T · Base
+              </button>
               <button
                 type="button"
                 onClick={() => setPinTarget("pickup")}
@@ -790,7 +1059,7 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
           {(pickup || dropoff) && (
             <button
               type="button"
-              onClick={handleClearAll}
+              onClick={handleClearRoute}
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-nord-3 hover:text-nord-0 px-2.5 py-1 rounded-lg hover:bg-nord-4/60 transition-colors cursor-pointer"
             >
               <RotateCcw size={13} />
@@ -808,11 +1077,11 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
       </div>
 
       {/* Interactive Map Canvas */}
-      <div className="relative flex-1 min-h-[340px] sm:min-h-[420px] bg-nord-5">
+      <div className="relative flex-1 min-h-[320px] sm:min-h-[400px] bg-nord-5">
         <div
           ref={mapContainerRef}
           onClick={() => setActiveField(null)}
-          className="w-full h-full min-h-[340px] sm:min-h-[420px] z-0"
+          className="w-full h-full min-h-[320px] sm:min-h-[400px] z-0"
         />
 
         {isRouting && (
@@ -824,43 +1093,65 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
       </div>
 
       {/* Route Result & Apply to Calculator Footer */}
-      <div className="p-4 sm:p-6 md:px-10 md:py-6 bg-nord-0 text-nord-6 border-t border-nord-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="p-4 sm:p-6 md:px-10 md:py-5 bg-nord-0 text-nord-6 border-t border-nord-1 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         {route ? (
           <>
-            <div className="flex flex-wrap items-center gap-5 sm:gap-8">
+            <div className="flex flex-wrap items-center gap-5 sm:gap-7">
+              {route.deadheadKm > 0 && (
+                <>
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#D08770] flex items-center gap-1.5 mb-0.5">
+                      <Truck size={13} />
+                      Travel to Pickup
+                    </p>
+                    <p className="text-2xl sm:text-3xl font-black font-mono text-nord-6 tracking-tight">
+                      {route.deadheadKm.toFixed(1)}
+                      <span className="text-xs sm:text-sm font-bold text-nord-4/70 ml-1">KM</span>
+                    </p>
+                    <p className="text-[10px] text-nord-4/70 mt-0.5">
+                      {billableDeadheadKm > 0
+                        ? `${billableDeadheadKm.toFixed(1)} km billable (over ${freeDeadheadKm}km free)`
+                        : `Within ${freeDeadheadKm}km free radius`}
+                    </p>
+                  </div>
+                  <div className="h-10 w-px bg-nord-2 hidden sm:block" />
+                </>
+              )}
+
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-nord-8 flex items-center gap-1.5 mb-0.5">
                   <Route size={13} />
-                  {route.isFallback ? "Est. Road Distance" : "Driving Distance"}
+                  {route.isFallback ? "Est. Tow Distance" : "Loaded Tow Distance"}
                 </p>
                 <p className="text-3xl sm:text-4xl font-black font-mono text-nord-6 tracking-tight">
                   {route.distanceKm.toFixed(1)}
                   <span className="text-sm sm:text-base font-bold text-nord-4/70 ml-1.5">KM</span>
                 </p>
               </div>
+
               <div className="h-10 w-px bg-nord-2 hidden sm:block" />
+
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-nord-4/70 flex items-center gap-1.5 mb-0.5">
                   <Clock size={13} />
-                  Est. Drive Time
+                  {route.deadheadKm > 0 ? "Total Drive Time" : "Est. Drive Time"}
                 </p>
                 <p className="text-xl sm:text-2xl font-extrabold font-mono text-nord-6">
-                  {formatDuration(route.durationMin)}
+                  {formatDuration(route.durationMin + route.deadheadMin)}
                 </p>
               </div>
-              {route.isFallback && (
-                <p className="text-[11px] text-nord-4/70 max-w-xs">
-                  Public routing server was busy; showing estimated road distance (straight-line × 1.25).
-                </p>
-              )}
             </div>
 
             <button
               type="button"
-              onClick={() => onApplyDistance(route.distanceKm)}
+              onClick={() => onApplyDistance(route.distanceKm, route.deadheadKm)}
               className="inline-flex items-center justify-center gap-2.5 bg-nord-8 hover:bg-[#9BD0DF] active:scale-[0.99] text-nord-0 font-extrabold text-sm sm:text-base px-6 py-3.5 rounded-xl shadow-md transition-all cursor-pointer shrink-0"
             >
-              <span>Apply {route.distanceKm.toFixed(1)} km to Calculator</span>
+              <span>
+                {route.deadheadKm > 0
+                  ? `Apply ${route.distanceKm.toFixed(1)} km + ${route.deadheadKm.toFixed(1)} km Travel`
+                  : `Apply ${route.distanceKm.toFixed(1)} km to Calculator`}
+              </span>
               <ArrowRight size={18} />
             </button>
           </>
@@ -868,7 +1159,7 @@ export const DistanceMapTab: React.FC<DistanceMapTabProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between w-full gap-2">
             <div>
               <p className="text-sm font-bold text-nord-6">
-                Select a Pickup (A) and Drop-off (B) to calculate road distance
+                Select Pickup (A) and Drop-off (B) — plus optional Truck/Base (T) for far pickups
               </p>
               <p className="text-xs text-nord-4/75 mt-0.5">
                 Powered by OpenStreetMap, Photon &amp; OSRM — 100% free with no API key required.
