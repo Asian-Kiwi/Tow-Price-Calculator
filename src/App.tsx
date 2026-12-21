@@ -50,7 +50,7 @@ type ExportMode = "quote-png" | "invoice-png" | "invoice-pdf";
 type ActiveTab = "calculator" | "map";
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>("calculator");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("map");
   const [mapPickup, setMapPickup] = useState<MapPoint | null>(null);
   const [mapDropoff, setMapDropoff] = useState<MapPoint | null>(null);
   const [mapRoute, setMapRoute] = useState<RouteResult | null>(null);
@@ -451,22 +451,6 @@ export default function App() {
         <nav className="px-4 sm:px-8 md:px-12 bg-nord-1 border-t border-nord-2/60 flex items-center gap-1.5 sm:gap-2 shrink-0" aria-label="Calculator sections">
           <button
             type="button"
-            id="tab-calculator"
-            onClick={() => setActiveTab("calculator")}
-            className={`relative px-4 sm:px-5 py-3 text-xs sm:text-sm font-bold tracking-wide inline-flex items-center gap-2 transition-colors cursor-pointer ${
-              activeTab === "calculator"
-                ? "text-nord-8"
-                : "text-nord-4/70 hover:text-nord-6"
-            }`}
-          >
-            <Calculator size={15} />
-            <span>Pricing Calculator</span>
-            {activeTab === "calculator" && (
-              <span className="absolute bottom-0 left-2 right-2 h-[3px] rounded-t-full bg-nord-8" />
-            )}
-          </button>
-          <button
-            type="button"
             id="tab-map"
             onClick={() => setActiveTab("map")}
             className={`relative px-4 sm:px-5 py-3 text-xs sm:text-sm font-bold tracking-wide inline-flex items-center gap-2 transition-colors cursor-pointer ${
@@ -483,6 +467,22 @@ export default function App() {
               </span>
             )}
             {activeTab === "map" && (
+              <span className="absolute bottom-0 left-2 right-2 h-[3px] rounded-t-full bg-nord-8" />
+            )}
+          </button>
+          <button
+            type="button"
+            id="tab-calculator"
+            onClick={() => setActiveTab("calculator")}
+            className={`relative px-4 sm:px-5 py-3 text-xs sm:text-sm font-bold tracking-wide inline-flex items-center gap-2 transition-colors cursor-pointer ${
+              activeTab === "calculator"
+                ? "text-nord-8"
+                : "text-nord-4/70 hover:text-nord-6"
+            }`}
+          >
+            <Calculator size={15} />
+            <span>Pricing Calculator</span>
+            {activeTab === "calculator" && (
               <span className="absolute bottom-0 left-2 right-2 h-[3px] rounded-t-full bg-nord-8" />
             )}
           </button>
