@@ -3,19 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useMemo, ReactNode, useRef } from "react";
+import { useState, useMemo, useRef } from "react";
 import { 
   Truck, 
   MapPin, 
-  Clock, 
-  Wrench, 
-  Layers, 
-  Navigation, 
   Info,
-  ChevronRight,
   TrendingDown,
-  InfoIcon,
-  Download,
   Camera,
   Coins
 } from "lucide-react";
@@ -23,11 +16,13 @@ import { motion, AnimatePresence } from "motion/react";
 import { toPng } from "html-to-image";
 import download from "downloadjs";
 
+const roundToCents = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+
 // Initial Rates
 const INITIAL_RATES = {
   BASE_HOOKUP: 180.00,
   EXTRA_KM: 4.50,
-  LONG_DISTANCE_DISCOUNT: -0.50,
+  LONG_DISTANCE_DISCOUNT: 0.50,
   AFTER_HOURS: 120.00,
   WINCH_RECOVERY: 95.00,
   TOLLS: 18.50,
@@ -48,18 +43,35 @@ export default function App() {
   const captureRef = useRef<HTMLDivElement>(null);
   const [isExporting, setIsExporting] = useState(false);
 
+  const handleTotalKmChange = (value: string) => {
+    const num = Math.max(0, parseFloat(value) || 0);
+    setTotalKm(num);
+    setItemQuantities(prev => {
+      if (!("extra-km" in prev) && !("long-distance" in prev)) return prev;
+      const next = { ...prev };
+      delete next["extra-km"];
+      delete next["long-distance"];
+      return next;
+    });
+  };
+
   const handleRateChange = (key: keyof typeof INITIAL_RATES, value: string) => {
-    const num = parseFloat(value) || 0;
+    const num = Math.max(0, parseFloat(value) || 0);
     setRates(prev => ({ ...prev, [key]: num }));
   };
 
   const handleQuantityChange = (id: string, value: string) => {
-    const num = parseFloat(value) || 0;
+    const num = Math.max(0, parseFloat(value) || 0);
     setItemQuantities(prev => ({ ...prev, [id]: num }));
   };
 
   const handleDescriptionChange = (id: string, value: string) => {
     setItemDescriptions(prev => ({ ...prev, [id]: value }));
+  };
+
+  const handleCashDiscountChange = (value: string) => {
+    const num = Math.min(100, Math.max(0, parseFloat(value) || 0));
+    setCashDiscountPercent(num);
   };
 
   const exportScreenshot = async () => {
@@ -87,14 +99,15 @@ export default function App() {
     const items = [];
 
     // 1. Base Hook-up
+    const baseQty = itemQuantities["base"] ?? 1;
     items.push({
       id: "base",
       rateKey: "BASE_HOOKUP" as const,
       name: "Base Hook-up Fee",
-      quantity: itemQuantities["base"] ?? 1,
+      quantity: baseQty,
       unitRate: rates.BASE_HOOKUP,
       description: itemDescriptions["base"] ?? "Standard loading and first 10km travel",
-      total: (itemQuantities["base"] ?? 1) * rates.BASE_HOOKUP
+      total: roundToCents(baseQty * rates.BASE_HOOKUP)
     });
 
     // 2. Extra Distance
@@ -108,7 +121,7 @@ export default function App() {
         quantity: extraKmValue,
         unitRate: rates.EXTRA_KM,
         description: itemDescriptions["extra-km"] ?? "Distance exceeding 10km base allowance",
-        total: extraKmValue * rates.EXTRA_KM
+        total: roundToCents(extraKmValue * rates.EXTRA_KM)
       });
     }
 
@@ -124,7 +137,7 @@ export default function App() {
         unitRate: rates.LONG_DISTANCE_DISCOUNT,
         isDiscount: true,
         description: itemDescriptions["long-distance"] ?? "Applied to trips exceeding 100km",
-        total: discountKmValue * rates.LONG_DISTANCE_DISCOUNT
+        total: -roundToCents(discountKmValue * Math.abs(rates.LONG_DISTANCE_DISCOUNT))
       });
     }
 
@@ -138,7 +151,7 @@ export default function App() {
         quantity: q,
         unitRate: rates.AFTER_HOURS,
         description: itemDescriptions["after-hours"] ?? "Service outside 8AM-5PM or weekends",
-        total: q * rates.AFTER_HOURS
+        total: roundToCents(q * rates.AFTER_HOURS)
       });
     }
 
@@ -152,7 +165,7 @@ export default function App() {
         quantity: q,
         unitRate: rates.WINCH_RECOVERY,
         description: itemDescriptions["recovery"] ?? "Hydraulic winch for bogged vehicles",
-        total: q * rates.WINCH_RECOVERY
+        total: roundToCents(q * rates.WINCH_RECOVERY)
       });
     }
 
@@ -166,7 +179,7 @@ export default function App() {
         quantity: q,
         unitRate: rates.TOLLS,
         description: itemDescriptions["tolls"] ?? "Gateway / Logan Motorway recovery tolls",
-        total: q * rates.TOLLS
+        total: roundToCents(q * rates.TOLLS)
       });
     }
 
@@ -180,22 +193,22 @@ export default function App() {
         quantity: q,
         unitRate: rates.SPECIAL_EQUIPMENT,
         description: itemDescriptions["special-equip"] ?? "Dolly wheels for AWD/locked vehicle",
-        total: q * rates.SPECIAL_EQUIPMENT
+        total: roundToCents(q * rates.SPECIAL_EQUIPMENT)
       });
     }
 
     return items;
-  }, [totalKm, isAfterHours, isRecovery, isSpecialEquipment, isTolls, rates, itemQuantities]);
+  }, [totalKm, isAfterHours, isRecovery, isSpecialEquipment, isTolls, rates, itemQuantities, itemDescriptions]);
 
-  const subtotal = pricingItems.reduce((acc, item) => acc + item.total, 0);
+  const subtotal = Math.max(0, roundToCents(pricingItems.reduce((acc, item) => acc + item.total, 0)));
   
   // Standard Calculation (Includes GST)
-  const gst = subtotal * 0.10;
-  const standardTotal = subtotal + gst;
+  const gst = roundToCents(subtotal * 0.10);
+  const standardTotal = roundToCents(subtotal + gst);
 
   // Cash Calculation (Solo Operator Discount, No GST implied/added to the discounted subtotal)
-  const cashDiscountAmount = subtotal * (cashDiscountPercent / 100);
-  const cashNetTotal = subtotal - cashDiscountAmount;
+  const cashDiscountAmount = roundToCents(subtotal * (cashDiscountPercent / 100));
+  const cashNetTotal = roundToCents(subtotal - cashDiscountAmount);
 
   return (
     <div className="min-h-screen bg-high-density-bg flex flex-col items-center p-0 sm:p-4 md:p-8">
@@ -237,7 +250,7 @@ export default function App() {
                 type="number"
                 min="0"
                 value={totalKm || ""}
-                onChange={(e) => setTotalKm(parseFloat(e.target.value) || 0)}
+                onChange={(e) => handleTotalKmChange(e.target.value)}
                 className="w-full text-5xl font-bold font-mono bg-transparent border-none focus:ring-0 p-0 outline-none placeholder:opacity-10 hover:bg-black/[0.02] transition-colors"
                 placeholder="0.0"
               />
@@ -300,6 +313,7 @@ export default function App() {
                     <div className="text-center">
                        <input 
                           type="number"
+                          min="0"
                           step="0.1"
                           value={item.quantity}
                           onChange={(e) => handleQuantityChange(item.id, e.target.value)}
@@ -308,9 +322,10 @@ export default function App() {
                     </div>
                     <div className="text-right">
                       <div className="flex items-center justify-end group/rate">
-                        <span className="text-[10px] opacity-20 mr-1">$</span>
+                        <span className="text-[10px] opacity-40 mr-1">{item.isDiscount ? "-$" : "$"}</span>
                         <input 
                           type="number"
+                          min="0"
                           step="0.01"
                           value={item.unitRate}
                           onChange={(e) => handleRateChange(item.rateKey, e.target.value)}
@@ -328,7 +343,7 @@ export default function App() {
                         />
                     </div>
                     <div className={`text-right font-black text-base ${item.isDiscount ? "text-high-density-accent" : ""}`}>
-                      {item.isDiscount ? "- " : ""}${Math.abs(item.total).toFixed(2)}
+                      {item.total < 0 ? "- " : ""}${Math.abs(item.total).toFixed(2)}
                     </div>
                   </motion.div>
                 ))
@@ -382,8 +397,10 @@ export default function App() {
                 <div className="flex items-baseline gap-0.5">
                   <input 
                     type="number"
+                    min="0"
+                    max="100"
                     value={cashDiscountPercent}
-                    onChange={(e) => setCashDiscountPercent(parseFloat(e.target.value) || 0)}
+                    onChange={(e) => handleCashDiscountChange(e.target.value)}
                     className="w-10 text-xl font-mono font-black bg-transparent border-b border-transparent hover:border-high-density-accent focus:border-high-density-accent focus:ring-0 p-0 transition-all outline-none text-right text-high-density-accent"
                   />
                   <span className="text-sm font-bold text-white tracking-widest">%</span>
@@ -457,19 +474,21 @@ function ToggleBox({
   isLast?: boolean
 }) {
   return (
-    <div 
+    <button
+      type="button"
       id={id}
+      aria-pressed={active}
       onClick={onToggle}
       className={`
-        p-6 flex flex-col justify-between cursor-pointer transition-all border-high-density-fg group
+        p-6 flex flex-col justify-between cursor-pointer transition-all border-high-density-fg group text-left
         ${!isLast ? "border-r" : ""}
         ${active ? "bg-high-density-fg text-high-density-bg shadow-inner" : "bg-white hover:bg-high-density-fg/5"}
       `}
     >
-      <label className={`text-[10px] font-mono uppercase tracking-[0.2em] font-black transition-opacity ${active ? "text-high-density-accent" : "opacity-40 group-hover:opacity-100"}`}>
+      <span className={`text-[10px] font-mono uppercase tracking-[0.2em] font-black transition-opacity ${active ? "text-high-density-accent" : "opacity-40 group-hover:opacity-100"}`}>
         {label}
-      </label>
-      <div className="flex items-center justify-between mt-6">
+      </span>
+      <div className="flex items-center justify-between mt-6 w-full">
         <span className="text-xl font-black uppercase font-mono tracking-tighter leading-none">{active ? "Active" : "None"}</span>
         <div className={`w-4 h-4 rounded-full border-2 transition-all duration-300 ${
           active 
@@ -477,7 +496,7 @@ function ToggleBox({
             : "bg-transparent border-current opacity-20 scale-100"
         }`} />
       </div>
-    </div>
+    </button>
   );
 }
 
