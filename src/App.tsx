@@ -44,9 +44,9 @@ const INITIAL_RATES = {
   DEADHEAD_KM: 2.50,
   LONG_DISTANCE_DISCOUNT: 0.50,
   AFTER_HOURS: 90.00,
-  WINCH_RECOVERY: 35.00,
+  WINCH_RECOVERY: 20.00,
   TOLLS: 18.50,
-  SPECIAL_EQUIPMENT: 25.00
+  SPECIAL_EQUIPMENT: 15.00
 };
 
 type ExportMode = "quote-png" | "invoice-png" | "invoice-pdf";
