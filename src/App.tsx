@@ -29,16 +29,19 @@ import {
 } from "./components/QuoteExportTemplates";
 import {
   DistanceMapTab,
+  DEFAULT_BASE_STORAGE_KEY,
   type MapPoint,
   type RouteResult,
 } from "./components/DistanceMapTab";
 
 const roundToCents = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+const FREE_DEADHEAD_KM = 15;
 
 // Initial Rates
 const INITIAL_RATES = {
   BASE_HOOKUP: 195.00,
   EXTRA_KM: 5.00,
+  DEADHEAD_KM: 2.50,
   LONG_DISTANCE_DISCOUNT: 0.50,
   AFTER_HOURS: 90.00,
   WINCH_RECOVERY: 35.00,
@@ -49,8 +52,23 @@ const INITIAL_RATES = {
 type ExportMode = "quote-png" | "invoice-png" | "invoice-pdf";
 type ActiveTab = "calculator" | "map";
 
+function loadSavedBase(): MapPoint | null {
+  try {
+    const raw = localStorage.getItem(DEFAULT_BASE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.lat === "number" && typeof parsed?.lon === "number" && typeof parsed?.label === "string") {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("map");
+  const [mapBase, setMapBase] = useState<MapPoint | null>(() => loadSavedBase());
   const [mapPickup, setMapPickup] = useState<MapPoint | null>(null);
   const [mapDropoff, setMapDropoff] = useState<MapPoint | null>(null);
   const [mapRoute, setMapRoute] = useState<RouteResult | null>(null);
@@ -59,6 +77,7 @@ export default function App() {
   const [itemQuantities, setItemQuantities] = useState<Record<string, number>>({});
   const [itemDescriptions, setItemDescriptions] = useState<Record<string, string>>({});
   const [totalKm, setTotalKm] = useState<number>(0);
+  const [deadheadKm, setDeadheadKm] = useState<number>(0);
   const [isAfterHours, setIsAfterHours] = useState(false);
   const [isRecovery, setIsRecovery] = useState(false);
   const [isSpecialEquipment, setIsSpecialEquipment] = useState(false);
@@ -86,6 +105,17 @@ export default function App() {
       const next = { ...prev };
       delete next["extra-km"];
       delete next["long-distance"];
+      return next;
+    });
+  };
+
+  const handleDeadheadKmChange = (value: string) => {
+    const num = limitToOneDecimal(Math.max(0, parseFloat(value) || 0));
+    setDeadheadKm(num);
+    setItemQuantities(prev => {
+      if (!("deadhead" in prev)) return prev;
+      const next = { ...prev };
+      delete next["deadhead"];
       return next;
     });
   };
@@ -263,6 +293,23 @@ export default function App() {
       });
     }
 
+    // 2b. Travel to Pickup (Deadhead) — first 15km free
+    const deadheadDefault = roundToCents(Math.max(0, deadheadKm - FREE_DEADHEAD_KM));
+    const deadheadValue = itemQuantities["deadhead"] ?? deadheadDefault;
+    if (deadheadValue > 0 || deadheadKm > FREE_DEADHEAD_KM) {
+      items.push({
+        id: "deadhead",
+        rateKey: "DEADHEAD_KM" as const,
+        name: "Travel to Pickup",
+        quantity: deadheadValue,
+        allowDecimals: true,
+        unit: "per km",
+        unitRate: rates.DEADHEAD_KM,
+        description: itemDescriptions["deadhead"] ?? `Travel to pickup exceeding ${FREE_DEADHEAD_KM}km free radius`,
+        total: roundToCents(deadheadValue * rates.DEADHEAD_KM)
+      });
+    }
+
     // 3. Long Distance Discount
     const discountKmDefault = roundToCents(Math.max(0, totalKm - 100));
     const discountKmValue = itemQuantities["long-distance"] ?? discountKmDefault;
@@ -346,7 +393,7 @@ export default function App() {
     }
 
     return items;
-  }, [totalKm, isAfterHours, isRecovery, isSpecialEquipment, isTolls, rates, itemQuantities, itemDescriptions]);
+  }, [totalKm, deadheadKm, isAfterHours, isRecovery, isSpecialEquipment, isTolls, rates, itemQuantities, itemDescriptions]);
 
   const tollsTotal = roundToCents(
     pricingItems.filter(item => item.id === "tolls").reduce((acc, item) => acc + item.total, 0)
@@ -519,6 +566,29 @@ export default function App() {
                 placeholder="0.0"
               />
               <span className="text-xs font-bold uppercase text-nord-3 shrink-0">KM</span>
+            </div>
+            <div className="mt-2.5 pt-2 border-t border-nord-5 flex items-center justify-between gap-1.5 min-w-0">
+              <label
+                htmlFor="deadhead-km-input"
+                className="text-[10px] font-semibold uppercase tracking-wider text-nord-3 truncate"
+                title={`Travel distance to reach pickup (first ${FREE_DEADHEAD_KM}km free)`}
+              >
+                To Pickup
+              </label>
+              <div className="flex items-center gap-1 shrink-0">
+                <input
+                  id="deadhead-km-input"
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  inputMode="decimal"
+                  value={deadheadKm || ""}
+                  onChange={(e) => handleDeadheadKmChange(e.target.value)}
+                  className="w-14 text-right text-xs font-bold font-mono text-[#B8684F] bg-nord-6/80 hover:bg-nord-5 focus:bg-white rounded px-1.5 py-0.5 border border-nord-4 focus:border-[#D08770] outline-none placeholder:text-nord-3/40"
+                  placeholder="0.0"
+                />
+                <span className="text-[10px] font-bold uppercase text-nord-3/70">KM</span>
+              </div>
             </div>
           </div>
 
@@ -843,17 +913,21 @@ export default function App() {
         </>
         ) : (
           <DistanceMapTab
+            base={mapBase}
             pickup={mapPickup}
             dropoff={mapDropoff}
             route={mapRoute}
+            onBaseChange={setMapBase}
             onPickupChange={setMapPickup}
             onDropoffChange={setMapDropoff}
             onRouteChange={setMapRoute}
-            onApplyDistance={(km) => {
-              handleTotalKmChange(String(km));
+            onApplyDistance={(towKm, travelKm) => {
+              handleTotalKmChange(String(towKm));
+              handleDeadheadKmChange(String(travelKm));
               setActiveTab("calculator");
             }}
             currentCalculatorKm={totalKm}
+            freeDeadheadKm={FREE_DEADHEAD_KM}
           />
         )}
       </div>
