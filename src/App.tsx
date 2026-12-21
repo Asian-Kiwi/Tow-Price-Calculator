@@ -10,6 +10,8 @@ import {
   Info,
   TrendingDown,
   Download,
+  Share2,
+  X,
   Coins
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
@@ -42,6 +44,7 @@ export default function App() {
   
   const captureRef = useRef<HTMLDivElement>(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [exportedImageUrl, setExportedImageUrl] = useState<string | null>(null);
 
   const handleTotalKmChange = (value: string) => {
     const num = Math.max(0, parseFloat(value) || 0);
@@ -74,20 +77,74 @@ export default function App() {
     setCashDiscountPercent(num);
   };
 
+  const getExportFilename = () => `Towing-Quote-${new Date().toISOString().split('T')[0]}.png`;
+
+  const shareImageDataUrl = async (dataUrl: string) => {
+    const filename = getExportFilename();
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    const file = new File([blob], filename, { type: "image/png" });
+
+    if (typeof navigator !== "undefined" && navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({
+        files: [file],
+        title: "Towing Quote",
+      });
+      return true;
+    }
+    return false;
+  };
+
   const exportScreenshot = async () => {
     if (!captureRef.current) return;
     setIsExporting(true);
     try {
-      await new Promise(resolve => setTimeout(resolve, 200));
-      const dataUrl = await toPng(captureRef.current, {
+      const el = captureRef.current;
+      const width = el.scrollWidth;
+      const height = el.scrollHeight;
+      const pixelRatio = Math.min(window.devicePixelRatio || 2, 2);
+
+      const options = {
         cacheBust: true,
         backgroundColor: '#E5E9F0',
-        pixelRatio: 2,
+        pixelRatio,
+        width,
+        height,
+        canvasWidth: Math.round(width * pixelRatio),
+        canvasHeight: Math.round(height * pixelRatio),
         style: {
-          borderRadius: '16px'
+          margin: '0',
+          width: `${width}px`,
+          height: `${height}px`,
+          maxHeight: 'none',
+          overflow: 'visible',
+          transform: 'none',
+          borderRadius: '16px',
+        },
+      };
+
+      const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+      // Warm up WebKit canvas rendering on iOS so fonts/SVG paint cleanly
+      if (isMobile) {
+        await toPng(el, options).catch(() => {});
+      }
+      const dataUrl = await toPng(el, options);
+
+      if (isMobile) {
+        try {
+          const shared = await shareImageDataUrl(dataUrl);
+          if (shared) return;
+        } catch (shareErr) {
+          if (shareErr instanceof Error && shareErr.name === "AbortError") {
+            return;
+          }
         }
-      });
-      download(dataUrl, `Towing-Quote-${new Date().toISOString().split('T')[0]}.png`);
+        // Fallback modal: lets iPhone users press & hold to Save to Photos or tap Share with a fresh gesture
+        setExportedImageUrl(dataUrl);
+        return;
+      }
+
+      download(dataUrl, getExportFilename());
     } catch (err) {
       console.error('Export failed:', err);
     } finally {
@@ -224,11 +281,13 @@ export default function App() {
   const gst = roundToCents(subtotal * 0.10);
   const standardTotal = roundToCents(subtotal + gst);
 
-  // Cash Calculation: discount applies to gross service only (replaces long-distance discount rather than stacking; tolls passed through at cost)
+  // Cash Calculation (Includes GST): discount applies to gross service only (replaces long-distance discount rather than stacking; tolls passed through at cost)
   const rawCashDiscount = roundToCents(grossServiceTotal * (cashDiscountPercent / 100));
   const cashReplacesLongDistance = longDistanceDiscountAbs > 0 && rawCashDiscount >= longDistanceDiscountAbs;
   const effectiveCashDiscount = Math.max(rawCashDiscount, longDistanceDiscountAbs);
-  const cashNetTotal = Math.max(0, roundToCents(grossServiceTotal - effectiveCashDiscount + tollsTotal));
+  const cashSubtotal = Math.max(0, roundToCents(grossServiceTotal - effectiveCashDiscount + tollsTotal));
+  const cashGst = roundToCents(cashSubtotal * 0.10);
+  const cashNetTotal = roundToCents(cashSubtotal + cashGst);
 
   const cashBreakdownNote = [
     longDistanceDiscountAbs > 0 && rawCashDiscount < longDistanceDiscountAbs
@@ -236,53 +295,55 @@ export default function App() {
       : cashReplacesLongDistance
         ? `${cashDiscountPercent}% off $${grossServiceTotal.toFixed(2)} (replaces long-dist. disc.)`
         : `${cashDiscountPercent}% off $${grossServiceTotal.toFixed(2)} service`,
-    tollsTotal > 0 ? `+$${tollsTotal.toFixed(2)} tolls at cost` : null
+    tollsTotal > 0 ? `+$${tollsTotal.toFixed(2)} tolls at cost` : null,
+    `incl. $${cashGst.toFixed(2)} GST`
   ].filter(Boolean).join(" · ");
 
   return (
     <div className="min-h-screen bg-nord-5 flex flex-col items-center justify-center p-2 sm:p-4 lg:p-6">
       <div 
         ref={captureRef}
-        className="w-full max-w-[1400px] min-h-[calc(100vh-5rem)] bg-nord-6 rounded-2xl border border-nord-4 shadow-[0_24px_60px_-15px_rgba(46,52,64,0.2)] flex flex-col relative overflow-hidden"
+        className="w-full max-w-[1400px] md:min-h-[calc(100vh-5rem)] bg-nord-6 rounded-2xl border border-nord-4 shadow-[0_24px_60px_-15px_rgba(46,52,64,0.2)] flex flex-col relative overflow-hidden"
       >
         {/* Header */}
-        <header className="px-8 sm:px-12 py-7 bg-nord-0 text-nord-6 flex items-center justify-between gap-6 shrink-0">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-xl bg-nord-8/15 border border-nord-8/30 flex items-center justify-center shrink-0">
-              <Truck size={24} className="text-nord-8" />
+        <header className="px-5 py-5 sm:px-8 md:px-12 md:py-7 bg-nord-0 text-nord-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-6 shrink-0">
+          <div className="flex items-center gap-3.5 sm:gap-4">
+            <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-nord-8/15 border border-nord-8/30 flex items-center justify-center shrink-0">
+              <Truck size={22} className="text-nord-8 sm:w-6 sm:h-6" />
             </div>
-            <div>
-              <p className="text-xs font-medium tracking-[0.16em] uppercase text-nord-4/70">
+            <div className="min-w-0">
+              <p className="text-[10px] sm:text-xs font-medium tracking-[0.14em] uppercase text-nord-4/70 truncate">
                 Operations Management · Quoting Engine
               </p>
-              <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight text-nord-6">
+              <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold tracking-tight leading-tight text-nord-6">
                 Towing Pricing <span className="text-nord-8">Calculator</span>
               </h1>
             </div>
           </div>
-          <div className="text-right hidden sm:block">
-            <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-nord-4/60 mb-1">
+          <div className="flex items-center justify-between sm:block sm:text-right border-t border-nord-1 pt-2.5 sm:border-t-0 sm:pt-0">
+            <p className="text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.18em] text-nord-4/60 sm:mb-1">
               Fleet Reference
             </p>
-            <p className="text-base font-bold tracking-wide text-nord-6">
+            <p className="text-xs sm:text-base font-bold tracking-wide text-nord-6">
               Hino 500 FD 1124 · Unit 08
             </p>
           </div>
         </header>
 
         {/* Input Variables Section */}
-        <section className="p-6 sm:px-10 sm:py-6 bg-nord-5/70 border-b border-nord-4 grid grid-cols-2 md:grid-cols-5 gap-4 shrink-0">
-          <div className="bg-white rounded-xl border border-nord-4 p-5 flex flex-col justify-between shadow-xs focus-within:border-nord-10 transition-colors col-span-2 md:col-span-1">
-            <label className="text-xs font-semibold uppercase tracking-wider text-nord-3 flex items-center gap-1.5 mb-2">
+        <section className="p-4 sm:p-6 md:px-10 md:py-6 bg-nord-5/70 border-b border-nord-4 grid grid-cols-2 md:grid-cols-5 gap-3 md:gap-4 shrink-0">
+          <div className="bg-white rounded-xl border border-nord-4 p-4 md:p-5 flex flex-col justify-between shadow-xs focus-within:border-nord-10 transition-colors col-span-2 md:col-span-1">
+            <label className="text-[11px] md:text-xs font-semibold uppercase tracking-wider text-nord-3 flex items-center gap-1.5 mb-1.5 md:mb-2">
               <MapPin size={13} className="text-nord-10" /> Total Distance
             </label>
             <div className="flex items-baseline justify-between gap-2">
               <input
                 type="number"
                 min="0"
+                inputMode="decimal"
                 value={totalKm || ""}
                 onChange={(e) => handleTotalKmChange(e.target.value)}
-                className="w-full text-5xl font-extrabold font-mono text-nord-0 bg-transparent border-none focus:ring-0 p-0 outline-none placeholder:text-nord-4"
+                className="w-full text-4xl md:text-5xl font-extrabold font-mono text-nord-0 bg-transparent border-none focus:ring-0 p-0 outline-none placeholder:text-nord-4"
                 placeholder="0.0"
               />
               <span className="text-xs font-bold uppercase text-nord-3 shrink-0">KM</span>
@@ -317,7 +378,8 @@ export default function App() {
 
         {/* Dynamic Pricing Table */}
         <main className="flex-1 flex flex-col bg-white">
-          <div className="grid grid-cols-[1.8fr_0.65fr_0.85fr_0.95fr_2.45fr_0.95fr] bg-nord-5/60 text-xs font-semibold text-nord-3 py-4 px-8 sm:px-12 border-b border-nord-4 uppercase tracking-wider">
+          {/* Desktop Table Header */}
+          <div className="hidden md:grid md:grid-cols-[1.8fr_0.65fr_0.85fr_0.95fr_2.45fr_0.95fr] bg-nord-5/60 text-xs font-semibold text-nord-3 py-4 px-8 lg:px-12 border-b border-nord-4 uppercase tracking-wider">
             <div>Service Item</div>
             <div className="text-center">Qty</div>
             <div className="text-center">Unit</div>
@@ -325,8 +387,14 @@ export default function App() {
             <div className="pl-10">Customer Description</div>
             <div className="text-right">Total ($)</div>
           </div>
+
+          {/* Mobile Table Header */}
+          <div className="flex md:hidden items-center justify-between bg-nord-5/60 text-[11px] font-semibold text-nord-3 py-3 px-5 border-b border-nord-4 uppercase tracking-wider">
+            <span>Quote Breakdown</span>
+            <span>Total ($)</span>
+          </div>
           
-          <div className="flex-1 overflow-auto min-h-[340px] divide-y divide-nord-4/60">
+          <div className="flex-1 overflow-visible md:min-h-[340px] divide-y divide-nord-4/60">
             <AnimatePresence initial={false}>
               {pricingItems.length > 0 ? (
                 pricingItems.map((item) => (
@@ -336,62 +404,127 @@ export default function App() {
                     initial={{ opacity: 0, y: -6 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, scale: 0.98 }}
-                    className={`grid grid-cols-[1.8fr_0.65fr_0.85fr_0.95fr_2.45fr_0.95fr] py-4.5 px-8 sm:px-12 transition-colors group items-center ${
+                    className={`transition-colors group ${
                       item.isDiscount
                         ? "bg-nord-green/15 hover:bg-nord-green/25"
                         : "bg-white hover:bg-nord-6/80"
                     }`}
                   >
-                    <div className={`font-semibold text-[15px] tracking-tight ${
-                      item.isDiscount ? "text-nord-green-dark" : "text-nord-0"
-                    }`}>
-                      {item.name}
-                    </div>
-                    <div className="text-center">
-                      <input 
-                        type="number"
-                        min="0"
-                        step="0.1"
-                        value={item.quantity}
-                        onChange={(e) => handleQuantityChange(item.id, e.target.value)}
-                        className="w-16 text-center font-mono text-[15px] font-semibold text-nord-1 bg-transparent rounded-md border border-transparent hover:border-nord-4 focus:border-nord-10 focus:bg-white py-1 transition-all outline-none"
-                      />
-                    </div>
-                    <div className="text-center">
-                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-mono font-medium ${
-                        item.isDiscount
-                          ? "bg-nord-green/25 text-nord-green-dark"
-                          : "bg-nord-5 text-nord-3"
+                    {/* Desktop 6-Column Row */}
+                    <div className="hidden md:grid md:grid-cols-[1.8fr_0.65fr_0.85fr_0.95fr_2.45fr_0.95fr] py-4.5 px-8 lg:px-12 items-center">
+                      <div className={`font-semibold text-[15px] tracking-tight ${
+                        item.isDiscount ? "text-nord-green-dark" : "text-nord-0"
                       }`}>
-                        × {item.unit}
-                      </span>
-                    </div>
-                    <div className="text-right">
-                      <div className="flex items-center justify-end">
-                        <span className="text-xs font-mono text-nord-3 mr-1">{item.isDiscount ? "-$" : "$"}</span>
+                        {item.name}
+                      </div>
+                      <div className="text-center">
                         <input 
                           type="number"
                           min="0"
-                          step="0.01"
-                          value={item.unitRate}
-                          onChange={(e) => handleRateChange(item.rateKey, e.target.value)}
-                          className="w-20 text-right font-mono text-[15px] font-semibold text-nord-0 bg-transparent rounded-md border border-transparent hover:border-nord-4 focus:border-nord-10 focus:bg-white py-1 px-1 transition-all outline-none"
+                          step="0.1"
+                          value={item.quantity}
+                          onChange={(e) => handleQuantityChange(item.id, e.target.value)}
+                          className="w-16 text-center font-mono text-[15px] font-semibold text-nord-1 bg-transparent rounded-md border border-transparent hover:border-nord-4 focus:border-nord-10 focus:bg-white py-1 transition-all outline-none"
                         />
                       </div>
+                      <div className="text-center">
+                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-mono font-medium ${
+                          item.isDiscount
+                            ? "bg-nord-green/25 text-nord-green-dark"
+                            : "bg-nord-5 text-nord-3"
+                        }`}>
+                          × {item.unit}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <div className="flex items-center justify-end">
+                          <span className="text-xs font-mono text-nord-3 mr-1">{item.isDiscount ? "-$" : "$"}</span>
+                          <input 
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={item.unitRate}
+                            onChange={(e) => handleRateChange(item.rateKey, e.target.value)}
+                            className="w-20 text-right font-mono text-[15px] font-semibold text-nord-0 bg-transparent rounded-md border border-transparent hover:border-nord-4 focus:border-nord-10 focus:bg-white py-1 px-1 transition-all outline-none"
+                          />
+                        </div>
+                      </div>
+                      <div className="pl-10">
+                        <input 
+                          type="text"
+                          value={item.description}
+                          onChange={(e) => handleDescriptionChange(item.id, e.target.value)}
+                          className="w-full text-sm font-sans text-nord-3 group-hover:text-nord-1 focus:text-nord-0 bg-transparent border-b border-transparent hover:border-nord-4 focus:border-nord-10 py-0.5 transition-all outline-none"
+                          placeholder="Add description..."
+                        />
+                      </div>
+                      <div className={`text-right font-mono font-bold text-lg tabular-nums ${
+                        item.isDiscount ? "text-nord-green-dark" : "text-nord-0"
+                      }`}>
+                        {item.total < 0 ? "- " : ""}${Math.abs(item.total).toFixed(2)}
+                      </div>
                     </div>
-                    <div className="pl-10">
-                      <input 
+
+                    {/* Mobile Portrait Structured Card Row */}
+                    <div className="flex flex-col gap-2.5 md:hidden px-5 py-4">
+                      <div className="flex items-baseline justify-between gap-3">
+                        <span className={`font-semibold text-[15px] tracking-tight ${
+                          item.isDiscount ? "text-nord-green-dark" : "text-nord-0"
+                        }`}>
+                          {item.name}
+                        </span>
+                        <span className={`font-mono font-bold text-base tabular-nums shrink-0 ${
+                          item.isDiscount ? "text-nord-green-dark" : "text-nord-0"
+                        }`}>
+                          {item.total < 0 ? "- " : ""}${Math.abs(item.total).toFixed(2)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center flex-wrap gap-2 text-xs">
+                        <div className="inline-flex items-center gap-1.5 bg-nord-6 border border-nord-4 rounded-lg px-2 py-1">
+                          <span className="text-[10px] font-semibold uppercase text-nord-3">Qty</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.1"
+                            inputMode="decimal"
+                            aria-label={`${item.name} quantity`}
+                            value={item.quantity}
+                            onChange={(e) => handleQuantityChange(item.id, e.target.value)}
+                            className="w-12 text-center font-mono text-xs font-bold text-nord-0 bg-transparent outline-none"
+                          />
+                        </div>
+
+                        <span className={`inline-flex items-center px-2 py-1 rounded-lg text-[11px] font-mono font-medium ${
+                          item.isDiscount
+                            ? "bg-nord-green/25 text-nord-green-dark"
+                            : "bg-nord-5 text-nord-3"
+                        }`}>
+                          × {item.unit}
+                        </span>
+
+                        <div className="inline-flex items-center gap-1 bg-nord-6 border border-nord-4 rounded-lg px-2 py-1 ml-auto">
+                          <span className="text-[11px] font-mono text-nord-3">{item.isDiscount ? "-$" : "$"}</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            inputMode="decimal"
+                            aria-label={`${item.name} rate`}
+                            value={item.unitRate}
+                            onChange={(e) => handleRateChange(item.rateKey, e.target.value)}
+                            className="w-16 text-right font-mono text-xs font-bold text-nord-0 bg-transparent outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <input
                         type="text"
                         value={item.description}
                         onChange={(e) => handleDescriptionChange(item.id, e.target.value)}
-                        className="w-full text-sm font-sans text-nord-3 group-hover:text-nord-1 focus:text-nord-0 bg-transparent border-b border-transparent hover:border-nord-4 focus:border-nord-10 py-0.5 transition-all outline-none"
+                        className="w-full text-xs font-sans text-nord-3 focus:text-nord-0 bg-transparent border-b border-transparent focus:border-nord-10 py-0.5 outline-none"
                         placeholder="Add description..."
                       />
-                    </div>
-                    <div className={`text-right font-mono font-bold text-lg tabular-nums ${
-                      item.isDiscount ? "text-nord-green-dark" : "text-nord-0"
-                    }`}>
-                      {item.total < 0 ? "- " : ""}${Math.abs(item.total).toFixed(2)}
                     </div>
                   </motion.div>
                 ))
@@ -408,7 +541,7 @@ export default function App() {
         {/* Summary Footer */}
         <footer className="border-t border-nord-4 grid grid-cols-1 md:grid-cols-[0.95fr_1.15fr_1.65fr_0.85fr] shrink-0">
           {/* Section 1: Subtotal/GST */}
-          <div className="p-7 flex flex-col justify-center bg-nord-6 space-y-3.5 border-b md:border-b-0 md:border-r border-nord-4">
+          <div className="p-5 sm:p-7 flex flex-col justify-center bg-nord-6 space-y-3 border-b md:border-b-0 md:border-r border-nord-4">
             <div className="flex justify-between items-baseline border-b border-nord-4 pb-2.5">
               <p className="text-xs font-semibold uppercase tracking-wider text-nord-3">Subtotal</p>
               <p className="text-lg font-mono font-bold text-nord-0 tabular-nums">${subtotal.toFixed(2)}</p>
@@ -420,13 +553,13 @@ export default function App() {
           </div>
 
           {/* Section 2: Total Amount with GST */}
-          <div className="p-7 flex flex-col justify-center bg-nord-0 text-nord-6 border-b md:border-b-0 md:border-r border-nord-1">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-nord-8 mb-2">
+          <div className="p-5 sm:p-7 flex flex-col justify-center bg-nord-0 text-nord-6 border-b md:border-b-0 md:border-r border-nord-1">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-nord-8 mb-1.5 sm:mb-2">
               Total Amount (Incl. GST)
             </span>
             <div className="flex items-baseline gap-1.5">
-              <span className="text-lg font-mono text-nord-4/60">$</span>
-              <span className="text-4xl lg:text-5xl font-extrabold font-mono tracking-tight leading-none tabular-nums text-nord-6">
+              <span className="text-base sm:text-lg font-mono text-nord-4/60">$</span>
+              <span className="text-3xl sm:text-4xl lg:text-5xl font-extrabold font-mono tracking-tight leading-none tabular-nums text-nord-6">
                 {standardTotal.toFixed(2)}
               </span>
             </div>
@@ -435,7 +568,7 @@ export default function App() {
           {/* Section 3: Cash Incentive Discount (Hero) */}
           <div 
             id="cash-incentive-box"
-            className="p-7 flex flex-col justify-center bg-gradient-to-br from-[#2B3B34] to-[#23302B] text-nord-6 border-b md:border-b-0 md:border-r border-nord-1"
+            className="p-5 sm:p-7 flex flex-col justify-center bg-gradient-to-br from-[#2B3B34] to-[#23302B] text-nord-6 border-b md:border-b-0 md:border-r border-nord-1"
           >
             <div className="flex items-center justify-between gap-2 mb-2">
               <div className="flex items-center gap-1.5">
@@ -444,11 +577,12 @@ export default function App() {
                   Cash Incentive Discount
                 </span>
               </div>
-              <div className="flex items-baseline gap-0.5 bg-white/10 rounded-lg border border-white/15 px-3 py-0.5 shrink-0">
+              <div className="flex items-baseline gap-0.5 bg-white/10 rounded-lg border border-white/15 px-2.5 sm:px-3 py-0.5 shrink-0">
                 <input 
                   type="number"
                   min="0"
                   max="100"
+                  inputMode="decimal"
                   aria-label="Cash discount percentage"
                   value={cashDiscountPercent}
                   onChange={(e) => handleCashDiscountChange(e.target.value)}
@@ -458,8 +592,8 @@ export default function App() {
               </div>
             </div>
             <div className="flex items-baseline gap-1.5">
-              <span className="text-xl font-mono text-nord-green/80">$</span>
-              <span className="text-5xl lg:text-6xl font-extrabold font-mono text-nord-6 tracking-tight leading-none tabular-nums">
+              <span className="text-lg sm:text-xl font-mono text-nord-green/80">$</span>
+              <span className="text-4xl sm:text-5xl lg:text-6xl font-extrabold font-mono text-nord-6 tracking-tight leading-none tabular-nums">
                 {cashNetTotal.toFixed(2)}
               </span>
             </div>
@@ -469,36 +603,38 @@ export default function App() {
           </div>
           
           {/* Section 4: Export Button */}
-          <div className="bg-nord-1 p-5 flex items-center justify-center">
+          <div className="bg-nord-1 p-4 sm:p-5 flex items-center justify-center">
             <button 
               onClick={exportScreenshot}
               disabled={isExporting}
               className={`
-                w-full h-full min-h-[88px] rounded-xl bg-nord-8 hover:bg-[#9FD0DD] text-nord-0 px-5 py-4
+                w-full h-full min-h-[72px] sm:min-h-[88px] rounded-xl bg-nord-8 hover:bg-[#9FD0DD] text-nord-0 px-5 py-3.5 sm:py-4
                 transition-all cursor-pointer active:scale-[0.98] shadow-md
-                flex flex-col items-center justify-center gap-1.5 group/export
+                flex flex-row md:flex-col items-center justify-center gap-3 md:gap-1.5 group/export
                 ${isExporting ? "opacity-50 cursor-not-allowed" : ""}
               `}
             >
-              <div className="w-9 h-9 rounded-full bg-nord-0/12 group-hover/export:bg-nord-0/18 flex items-center justify-center transition-colors">
+              <div className="w-9 h-9 rounded-full bg-nord-0/12 group-hover/export:bg-nord-0/18 flex items-center justify-center transition-colors shrink-0">
                 {isExporting ? (
                   <div className="w-4 h-4 border-2 border-nord-0 border-t-transparent rounded-full animate-spin"></div>
                 ) : (
                   <Download size={18} className="text-nord-0" />
                 )}
               </div>
-              <span className="text-xs font-extrabold uppercase tracking-[0.18em] leading-none">
-                {isExporting ? "Saving..." : "Export Quote"}
-              </span>
-              <span className="text-[10px] font-mono font-semibold text-nord-0/65 tracking-wider">
-                SAVE AS PNG
-              </span>
+              <div className="flex flex-col items-start md:items-center gap-0.5">
+                <span className="text-xs font-extrabold uppercase tracking-[0.18em] leading-none">
+                  {isExporting ? "Saving..." : "Export Quote"}
+                </span>
+                <span className="text-[10px] font-mono font-semibold text-nord-0/65 tracking-wider">
+                  SAVE / SHARE PNG
+                </span>
+              </div>
             </button>
           </div>
         </footer>
       </div>
 
-      <div className="mt-6 flex flex-wrap items-center justify-center gap-6 sm:gap-10 text-nord-3/70 text-[11px] font-medium tracking-wide">
+      <div className="mt-5 sm:mt-6 flex flex-wrap items-center justify-center gap-4 sm:gap-10 text-nord-3/70 text-[11px] font-medium tracking-wide px-2">
         <div className="flex items-center gap-1.5">
           <Info size={13} />
           Service Terms Applied
@@ -512,6 +648,69 @@ export default function App() {
           GST Compliant Quoting
         </div>
       </div>
+
+      {/* iOS / Mobile Save-to-Photos Fallback Modal */}
+      {exportedImageUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-nord-0/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setExportedImageUrl(null)}
+        >
+          <div
+            className="w-full max-w-lg bg-nord-6 rounded-2xl border border-nord-4 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-nord-0 text-nord-6 flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-bold tracking-wide uppercase">Save Quote Image</h2>
+                <p className="text-[11px] text-nord-4/75">
+                  Tap Share → Save Image, or press &amp; hold the image below
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close export preview"
+                onClick={() => setExportedImageUrl(null)}
+                className="w-8 h-8 rounded-lg bg-nord-1 hover:bg-nord-2 flex items-center justify-center text-nord-6 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-auto bg-nord-5 flex justify-center">
+              <img
+                src={exportedImageUrl}
+                alt="Towing Quote Preview"
+                className="w-full h-auto rounded-xl border border-nord-4 shadow-sm"
+              />
+            </div>
+
+            <div className="p-4 bg-white border-t border-nord-4 grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await shareImageDataUrl(exportedImageUrl);
+                  } catch {
+                    // User cancelled or share unavailable
+                  }
+                }}
+                className="rounded-xl bg-nord-8 hover:bg-[#9FD0DD] text-nord-0 py-3 px-4 text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Share2 size={15} />
+                Share / Save
+              </button>
+              <button
+                type="button"
+                onClick={() => download(exportedImageUrl, getExportFilename())}
+                className="rounded-xl bg-nord-0 hover:bg-nord-1 text-nord-6 py-3 px-4 text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Download size={15} />
+                Download File
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -534,24 +733,24 @@ function ToggleBox({
       aria-pressed={active}
       onClick={onToggle}
       className={`
-        rounded-xl p-4 flex flex-col justify-between cursor-pointer transition-all border text-left group
+        rounded-xl p-3.5 sm:p-4 flex flex-col justify-between cursor-pointer transition-all border text-left group
         ${active
           ? "bg-nord-1 text-nord-6 border-nord-2 shadow-md"
           : "bg-white text-nord-0 border-nord-4 hover:border-nord-9 shadow-xs"}
       `}
     >
-      <span className={`text-[11px] font-semibold uppercase tracking-wider transition-colors ${
+      <span className={`text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider transition-colors ${
         active ? "text-nord-8" : "text-nord-3 group-hover:text-nord-0"
       }`}>
         {label}
       </span>
-      <div className="flex items-center justify-between mt-4 w-full">
-        <span className={`text-base font-bold tracking-tight ${
+      <div className="flex items-center justify-between mt-3 sm:mt-4 w-full">
+        <span className={`text-sm sm:text-base font-bold tracking-tight ${
           active ? "text-nord-6" : "text-nord-3/60 group-hover:text-nord-2"
         }`}>
           {active ? "Active" : "Off"}
         </span>
-        <div className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
+        <div className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
           active ? "bg-nord-8 justify-end" : "bg-nord-4 justify-start"
         }`}>
           <div className="w-4 h-4 rounded-full bg-white shadow-xs" />
