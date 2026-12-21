@@ -23,10 +23,10 @@ const INITIAL_RATES = {
   BASE_HOOKUP: 180.00,
   EXTRA_KM: 4.50,
   LONG_DISTANCE_DISCOUNT: 0.50,
-  AFTER_HOURS: 120.00,
-  WINCH_RECOVERY: 95.00,
+  AFTER_HOURS: 90.00,
+  WINCH_RECOVERY: 20.00,
   TOLLS: 18.50,
-  SPECIAL_EQUIPMENT: 55.00
+  SPECIAL_EQUIPMENT: 15.00
 };
 
 export default function App() {
@@ -268,7 +268,7 @@ export default function App() {
             id="recovery-btn"
             active={isRecovery} 
             onToggle={() => setIsRecovery(!isRecovery)} 
-            label="Recovery Req." 
+            label="Winch Required" 
           />
           <ToggleBox 
             id="special-btn"
@@ -358,7 +358,7 @@ export default function App() {
         </main>
 
         {/* Summary Footer */}
-        <footer className="h-auto border-t-2 border-high-density-fg grid grid-cols-1 md:grid-cols-4 bg-white shrink-0 relative z-10 shadow-[0_-10px_30px_rgba(0,0,0,0.03)]">
+        <footer className="h-auto border-t-2 border-high-density-fg grid grid-cols-1 md:grid-cols-[1fr_1.1fr_1.55fr_0.75fr] bg-white shrink-0 relative z-10 shadow-[0_-10px_30px_rgba(0,0,0,0.03)]">
           {/* Section 1: Subtotal/GST */}
           <div className="border-r border-high-density-fg p-6 flex flex-col justify-center bg-white space-y-3">
             <div className="flex justify-between items-end border-b border-high-density-fg/10 pb-1">
@@ -374,7 +374,7 @@ export default function App() {
           {/* Section 2: Total Amount with GST */}
           <div className="border-r border-high-density-fg p-6 flex flex-col justify-center bg-high-density-fg text-high-density-bg relative overflow-hidden group">
             <div className="absolute top-0 right-0 w-32 h-32 bg-high-density-accent/5 rounded-full translate-x-1/2 -translate-y-1/2 blur-2xl"></div>
-            <span className="text-[10px] font-mono uppercase tracking-[0.3em] text-high-density-accent font-black mb-1 relative z-10">
+            <span className="text-[10px] font-mono uppercase tracking-[0.25em] text-high-density-accent font-black mb-1 relative z-10">
               TOTAL AMOUNT WITH GST
             </span>
             <div className="flex items-baseline gap-1 relative z-10">
@@ -385,35 +385,41 @@ export default function App() {
             </div>
           </div>
 
-          {/* Section 3: Cash Incentive Discount (Rearranged) */}
+          {/* Section 3: Cash Incentive Discount */}
           <div 
             id="cash-incentive-box"
-            className="p-6 border-r border-high-density-fg flex flex-col justify-center bg-high-density-fg text-high-density-bg relative overflow-hidden group"
+            className="p-6 border-r border-high-density-fg flex flex-col justify-center bg-high-density-fg text-high-density-bg relative overflow-hidden group border-t-2 md:border-t-0 md:border-l-2 md:border-l-high-density-accent/40"
           >
-            <div className="absolute bottom-0 left-0 w-24 h-24 bg-emerald-500/5 rounded-full -translate-x-1/2 translate-y-1/2 blur-2xl"></div>
-            <div className="mb-2 relative z-10 space-y-0.5">
-              <p className="text-[9px] font-mono uppercase opacity-40 tracking-widest">Quote amount if paying by cash:</p>
-              <div className="flex items-baseline justify-between gap-2 border-b border-white/10 pb-1">
-                <div className="flex items-baseline gap-0.5">
-                  <input 
-                    type="number"
-                    min="0"
-                    max="100"
-                    value={cashDiscountPercent}
-                    onChange={(e) => handleCashDiscountChange(e.target.value)}
-                    className="w-10 text-xl font-mono font-black bg-transparent border-b border-transparent hover:border-high-density-accent focus:border-high-density-accent focus:ring-0 p-0 transition-all outline-none text-right text-high-density-accent"
-                  />
-                  <span className="text-sm font-bold text-white tracking-widest">%</span>
-                </div>
-                <div className="text-2xl font-mono font-black text-high-density-accent tracking-tighter">
-                  ${cashNetTotal.toFixed(2)}
-                </div>
+            <div className="absolute bottom-0 right-0 w-40 h-40 bg-high-density-accent/10 rounded-full translate-x-1/3 translate-y-1/3 blur-2xl"></div>
+            <div className="flex items-center justify-between gap-2 mb-1.5 relative z-10">
+              <div className="flex items-center gap-1.5">
+                <Coins size={12} className="text-high-density-accent shrink-0" />
+                <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-high-density-accent font-black">
+                  CASH INCENTIVE DISCOUNT
+                </span>
+              </div>
+              <div className="flex items-baseline gap-0.5 bg-white/5 border border-white/10 px-2 py-0.5 shrink-0">
+                <input 
+                  type="number"
+                  min="0"
+                  max="100"
+                  aria-label="Cash discount percentage"
+                  value={cashDiscountPercent}
+                  onChange={(e) => handleCashDiscountChange(e.target.value)}
+                  className="w-9 text-sm font-mono font-black bg-transparent border-b border-transparent hover:border-high-density-accent focus:border-high-density-accent focus:ring-0 p-0 transition-all outline-none text-right text-high-density-accent"
+                />
+                <span className="text-[10px] font-mono font-bold text-white/70 tracking-wider">% OFF</span>
               </div>
             </div>
-            <div className="flex items-center gap-2 relative z-10">
-              <Coins size={10} className="text-high-density-accent" />
-              <p className="text-[9px] font-black uppercase tracking-widest opacity-60">Cash Incentive Discount</p>
+            <div className="flex items-baseline gap-1 relative z-10">
+              <span className="text-base font-light text-high-density-accent/60">$</span>
+              <span className="text-5xl font-black font-mono text-high-density-accent tracking-tighter leading-none group-hover:scale-[1.02] transition-transform origin-left">
+                {cashNetTotal.toFixed(2)}
+              </span>
             </div>
+            <p className="text-[9px] font-mono uppercase opacity-40 tracking-widest mt-1.5 relative z-10">
+              Quote amount if paying by cash
+            </p>
           </div>
           
           {/* Section 4: Export Button */}
