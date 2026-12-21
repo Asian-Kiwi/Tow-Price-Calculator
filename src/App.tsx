@@ -465,13 +465,13 @@ export default function App() {
             id="recovery-btn"
             active={isRecovery} 
             onToggle={() => setIsRecovery(!isRecovery)} 
-            label="Winch Required" 
+            label="Winch Required?" 
           />
           <ToggleBox 
             id="special-btn"
             active={isSpecialEquipment} 
             onToggle={() => setIsSpecialEquipment(!isSpecialEquipment)} 
-            label="Special Equip." 
+            label="Special Equipment?" 
           />
           <ToggleBox 
             id="tolls-btn"
