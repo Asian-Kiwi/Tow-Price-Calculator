@@ -64,7 +64,7 @@ export default function App() {
   };
 
   const handleQuantityChange = (id: string, value: string) => {
-    const num = Math.max(0, parseFloat(value) || 0);
+    const num = roundToCents(Math.max(0, parseFloat(value) || 0));
     setItemQuantities(prev => ({ ...prev, [id]: num }));
   };
 
@@ -169,7 +169,7 @@ export default function App() {
     });
 
     // 2. Extra Distance
-    const extraKmDefault = Math.max(0, totalKm - 10);
+    const extraKmDefault = roundToCents(Math.max(0, totalKm - 10));
     const extraKmValue = itemQuantities["extra-km"] ?? extraKmDefault;
     if (extraKmValue > 0 || totalKm > 10) {
       items.push({
@@ -185,7 +185,7 @@ export default function App() {
     }
 
     // 3. Long Distance Discount
-    const discountKmDefault = Math.max(0, totalKm - 100);
+    const discountKmDefault = roundToCents(Math.max(0, totalKm - 100));
     const discountKmValue = itemQuantities["long-distance"] ?? discountKmDefault;
     if (discountKmValue > 0 || totalKm > 100) {
       items.push({
