@@ -37,13 +37,13 @@ const roundToCents = (value: number) => Math.round((value + Number.EPSILON) * 10
 
 // Initial Rates
 const INITIAL_RATES = {
-  BASE_HOOKUP: 180.00,
-  EXTRA_KM: 4.50,
+  BASE_HOOKUP: 195.00,
+  EXTRA_KM: 5.00,
   LONG_DISTANCE_DISCOUNT: 0.50,
   AFTER_HOURS: 90.00,
-  WINCH_RECOVERY: 20.00,
+  WINCH_RECOVERY: 35.00,
   TOLLS: 18.50,
-  SPECIAL_EQUIPMENT: 15.00
+  SPECIAL_EQUIPMENT: 25.00
 };
 
 type ExportMode = "quote-png" | "invoice-png" | "invoice-pdf";
