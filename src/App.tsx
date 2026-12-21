@@ -38,7 +38,7 @@ export default function App() {
   const [isRecovery, setIsRecovery] = useState(false);
   const [isSpecialEquipment, setIsSpecialEquipment] = useState(false);
   const [isTolls, setIsTolls] = useState(false);
-  const [cashDiscountPercent, setCashDiscountPercent] = useState(20);
+  const [cashDiscountPercent, setCashDiscountPercent] = useState(15);
   
   const captureRef = useRef<HTMLDivElement>(null);
   const [isExporting, setIsExporting] = useState(false);
@@ -164,7 +164,7 @@ export default function App() {
         name: "Winch / Recovery",
         quantity: q,
         unitRate: rates.WINCH_RECOVERY,
-        description: itemDescriptions["recovery"] ?? "Hydraulic winch for bogged vehicles",
+        description: itemDescriptions["recovery"] ?? "Winch pull onto tray (non-running vehicle)",
         total: roundToCents(q * rates.WINCH_RECOVERY)
       });
     }
@@ -178,7 +178,7 @@ export default function App() {
         name: "Tolls & Levies",
         quantity: q,
         unitRate: rates.TOLLS,
-        description: itemDescriptions["tolls"] ?? "Gateway / Logan Motorway recovery tolls",
+        description: itemDescriptions["tolls"] ?? "Gateway / Logan Motorway tolls (at cost)",
         total: roundToCents(q * rates.TOLLS)
       });
     }
@@ -200,15 +200,37 @@ export default function App() {
     return items;
   }, [totalKm, isAfterHours, isRecovery, isSpecialEquipment, isTolls, rates, itemQuantities, itemDescriptions]);
 
-  const subtotal = Math.max(0, roundToCents(pricingItems.reduce((acc, item) => acc + item.total, 0)));
-  
+  const tollsTotal = roundToCents(
+    pricingItems.filter(item => item.id === "tolls").reduce((acc, item) => acc + item.total, 0)
+  );
+  const longDistanceDiscountAbs = roundToCents(
+    Math.abs(pricingItems.filter(item => item.id === "long-distance").reduce((acc, item) => acc + item.total, 0))
+  );
+  const grossServiceTotal = roundToCents(
+    pricingItems
+      .filter(item => item.id !== "tolls" && item.id !== "long-distance")
+      .reduce((acc, item) => acc + item.total, 0)
+  );
+
   // Standard Calculation (Includes GST)
+  const subtotal = Math.max(0, roundToCents(grossServiceTotal - longDistanceDiscountAbs + tollsTotal));
   const gst = roundToCents(subtotal * 0.10);
   const standardTotal = roundToCents(subtotal + gst);
 
-  // Cash Calculation (Solo Operator Discount, No GST implied/added to the discounted subtotal)
-  const cashDiscountAmount = roundToCents(subtotal * (cashDiscountPercent / 100));
-  const cashNetTotal = roundToCents(subtotal - cashDiscountAmount);
+  // Cash Calculation: discount applies to gross service only (replaces long-distance discount rather than stacking; tolls passed through at cost)
+  const rawCashDiscount = roundToCents(grossServiceTotal * (cashDiscountPercent / 100));
+  const cashReplacesLongDistance = longDistanceDiscountAbs > 0 && rawCashDiscount >= longDistanceDiscountAbs;
+  const effectiveCashDiscount = Math.max(rawCashDiscount, longDistanceDiscountAbs);
+  const cashNetTotal = Math.max(0, roundToCents(grossServiceTotal - effectiveCashDiscount + tollsTotal));
+
+  const cashBreakdownNote = [
+    longDistanceDiscountAbs > 0 && rawCashDiscount < longDistanceDiscountAbs
+      ? `Long-dist. disc. (-$${longDistanceDiscountAbs.toFixed(2)}) applied`
+      : cashReplacesLongDistance
+        ? `${cashDiscountPercent}% off $${grossServiceTotal.toFixed(2)} (replaces long-dist. disc.)`
+        : `${cashDiscountPercent}% off $${grossServiceTotal.toFixed(2)} service`,
+    tollsTotal > 0 ? `+$${tollsTotal.toFixed(2)} tolls at cost` : null
+  ].filter(Boolean).join(" · ");
 
   return (
     <div className="min-h-screen bg-high-density-bg flex flex-col items-center p-0 sm:p-4 md:p-8">
@@ -417,8 +439,8 @@ export default function App() {
                 {cashNetTotal.toFixed(2)}
               </span>
             </div>
-            <p className="text-[9px] font-mono uppercase opacity-40 tracking-widest mt-1.5 relative z-10">
-              Quote amount if paying by cash
+            <p className="text-[9px] font-mono uppercase opacity-50 tracking-wider mt-1.5 relative z-10 leading-relaxed">
+              {cashBreakdownNote}
             </p>
           </div>
           
