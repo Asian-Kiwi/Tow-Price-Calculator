@@ -46,8 +46,10 @@ export default function App() {
   const [isExporting, setIsExporting] = useState(false);
   const [exportedImageUrl, setExportedImageUrl] = useState<string | null>(null);
 
+  const limitToOneDecimal = (value: number) => Math.trunc(value * 10 + 1e-9) / 10;
+
   const handleTotalKmChange = (value: string) => {
-    const num = Math.max(0, parseFloat(value) || 0);
+    const num = limitToOneDecimal(Math.max(0, parseFloat(value) || 0));
     setTotalKm(num);
     setItemQuantities(prev => {
       if (!("extra-km" in prev) && !("long-distance" in prev)) return prev;
@@ -63,8 +65,9 @@ export default function App() {
     setRates(prev => ({ ...prev, [key]: num }));
   };
 
-  const handleQuantityChange = (id: string, value: string) => {
-    const num = roundToCents(Math.max(0, parseFloat(value) || 0));
+  const handleQuantityChange = (id: string, value: string, allowDecimals: boolean) => {
+    const raw = Math.max(0, parseFloat(value) || 0);
+    const num = allowDecimals ? limitToOneDecimal(raw) : Math.floor(raw);
     setItemQuantities(prev => ({ ...prev, [id]: num }));
   };
 
@@ -162,6 +165,7 @@ export default function App() {
       rateKey: "BASE_HOOKUP" as const,
       name: "Base Hook-up Fee",
       quantity: baseQty,
+      allowDecimals: false,
       unit: "per job",
       unitRate: rates.BASE_HOOKUP,
       description: itemDescriptions["base"] ?? "Standard loading and first 10km travel",
@@ -177,6 +181,7 @@ export default function App() {
         rateKey: "EXTRA_KM" as const,
         name: "Extra Distance",
         quantity: extraKmValue,
+        allowDecimals: true,
         unit: "per km",
         unitRate: rates.EXTRA_KM,
         description: itemDescriptions["extra-km"] ?? "Distance exceeding 10km base allowance",
@@ -193,6 +198,7 @@ export default function App() {
         rateKey: "LONG_DISTANCE_DISCOUNT" as const,
         name: "Long Distance Discount",
         quantity: discountKmValue,
+        allowDecimals: true,
         unit: "per km",
         unitRate: rates.LONG_DISTANCE_DISCOUNT,
         isDiscount: true,
@@ -209,6 +215,7 @@ export default function App() {
         rateKey: "AFTER_HOURS" as const,
         name: "After-Hours Support",
         quantity: q,
+        allowDecimals: false,
         unit: "flat fee",
         unitRate: rates.AFTER_HOURS,
         description: itemDescriptions["after-hours"] ?? "Service outside 8AM-5PM or weekends",
@@ -224,6 +231,7 @@ export default function App() {
         rateKey: "WINCH_RECOVERY" as const,
         name: "Winch / Recovery",
         quantity: q,
+        allowDecimals: false,
         unit: "per pull",
         unitRate: rates.WINCH_RECOVERY,
         description: itemDescriptions["recovery"] ?? "Winch pull onto tray (non-running vehicle)",
@@ -239,6 +247,7 @@ export default function App() {
         rateKey: "TOLLS" as const,
         name: "Tolls & Levies",
         quantity: q,
+        allowDecimals: false,
         unit: "per trip",
         unitRate: rates.TOLLS,
         description: itemDescriptions["tolls"] ?? "Gateway / Logan Motorway tolls (at cost)",
@@ -254,6 +263,7 @@ export default function App() {
         rateKey: "SPECIAL_EQUIPMENT" as const,
         name: "Specialized Equipment",
         quantity: q,
+        allowDecimals: false,
         unit: "per set",
         unitRate: rates.SPECIAL_EQUIPMENT,
         description: itemDescriptions["special-equip"] ?? "Dolly wheels for AWD/locked vehicle",
@@ -340,6 +350,7 @@ export default function App() {
               <input
                 type="number"
                 min="0"
+                step="0.1"
                 inputMode="decimal"
                 value={totalKm || ""}
                 onChange={(e) => handleTotalKmChange(e.target.value)}
@@ -421,9 +432,10 @@ export default function App() {
                         <input 
                           type="number"
                           min="0"
-                          step="0.1"
+                          step={item.allowDecimals ? "0.1" : "1"}
+                          inputMode={item.allowDecimals ? "decimal" : "numeric"}
                           value={item.quantity}
-                          onChange={(e) => handleQuantityChange(item.id, e.target.value)}
+                          onChange={(e) => handleQuantityChange(item.id, e.target.value, item.allowDecimals)}
                           className="w-16 text-center font-mono text-[15px] font-semibold text-nord-1 bg-transparent rounded-md border border-transparent hover:border-nord-4 focus:border-nord-10 focus:bg-white py-1 transition-all outline-none"
                         />
                       </div>
@@ -486,11 +498,11 @@ export default function App() {
                           <input
                             type="number"
                             min="0"
-                            step="0.1"
-                            inputMode="decimal"
+                            step={item.allowDecimals ? "0.1" : "1"}
+                            inputMode={item.allowDecimals ? "decimal" : "numeric"}
                             aria-label={`${item.name} quantity`}
                             value={item.quantity}
-                            onChange={(e) => handleQuantityChange(item.id, e.target.value)}
+                            onChange={(e) => handleQuantityChange(item.id, e.target.value, item.allowDecimals)}
                             className="w-12 text-center font-mono text-xs font-bold text-nord-0 bg-transparent outline-none"
                           />
                         </div>
