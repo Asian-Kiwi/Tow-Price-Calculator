@@ -14,7 +14,9 @@ import {
   Image as ImageIcon,
   Share2,
   X,
-  Coins
+  Coins,
+  Calculator,
+  Map as MapIcon
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { toPng } from "html-to-image";
@@ -25,6 +27,11 @@ import {
   FormalInvoiceExport,
   type QuoteExportData,
 } from "./components/QuoteExportTemplates";
+import {
+  DistanceMapTab,
+  type MapPoint,
+  type RouteResult,
+} from "./components/DistanceMapTab";
 
 const roundToCents = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
 
@@ -40,8 +47,14 @@ const INITIAL_RATES = {
 };
 
 type ExportMode = "quote-png" | "invoice-png" | "invoice-pdf";
+type ActiveTab = "calculator" | "map";
 
 export default function App() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>("calculator");
+  const [mapPickup, setMapPickup] = useState<MapPoint | null>(null);
+  const [mapDropoff, setMapDropoff] = useState<MapPoint | null>(null);
+  const [mapRoute, setMapRoute] = useState<RouteResult | null>(null);
+
   const [rates, setRates] = useState(INITIAL_RATES);
   const [itemQuantities, setItemQuantities] = useState<Record<string, number>>({});
   const [itemDescriptions, setItemDescriptions] = useState<Record<string, string>>({});
@@ -434,12 +447,66 @@ export default function App() {
           </div>
         </header>
 
+        {/* Tab Navigation */}
+        <nav className="px-4 sm:px-8 md:px-12 bg-nord-1 border-t border-nord-2/60 flex items-center gap-1.5 sm:gap-2 shrink-0" aria-label="Calculator sections">
+          <button
+            type="button"
+            id="tab-calculator"
+            onClick={() => setActiveTab("calculator")}
+            className={`relative px-4 sm:px-5 py-3 text-xs sm:text-sm font-bold tracking-wide inline-flex items-center gap-2 transition-colors cursor-pointer ${
+              activeTab === "calculator"
+                ? "text-nord-8"
+                : "text-nord-4/70 hover:text-nord-6"
+            }`}
+          >
+            <Calculator size={15} />
+            <span>Pricing Calculator</span>
+            {activeTab === "calculator" && (
+              <span className="absolute bottom-0 left-2 right-2 h-[3px] rounded-t-full bg-nord-8" />
+            )}
+          </button>
+          <button
+            type="button"
+            id="tab-map"
+            onClick={() => setActiveTab("map")}
+            className={`relative px-4 sm:px-5 py-3 text-xs sm:text-sm font-bold tracking-wide inline-flex items-center gap-2 transition-colors cursor-pointer ${
+              activeTab === "map"
+                ? "text-nord-8"
+                : "text-nord-4/70 hover:text-nord-6"
+            }`}
+          >
+            <MapIcon size={15} />
+            <span>Distance Map</span>
+            {mapRoute && (
+              <span className="text-[10px] font-mono font-extrabold px-1.5 py-0.5 rounded-full bg-nord-8/20 text-nord-8 border border-nord-8/30">
+                {mapRoute.distanceKm.toFixed(1)} km
+              </span>
+            )}
+            {activeTab === "map" && (
+              <span className="absolute bottom-0 left-2 right-2 h-[3px] rounded-t-full bg-nord-8" />
+            )}
+          </button>
+        </nav>
+
+        {activeTab === "calculator" ? (
+        <>
         {/* Input Variables Section */}
         <section className="p-4 sm:p-6 md:px-10 md:py-6 bg-nord-5/70 border-b border-nord-4 grid grid-cols-2 md:grid-cols-5 gap-3 md:gap-4 shrink-0">
           <div className="bg-white rounded-xl border border-nord-4 p-4 md:p-5 flex flex-col justify-between shadow-xs focus-within:border-nord-10 transition-colors col-span-2 md:col-span-1">
-            <label className="text-[11px] md:text-xs font-semibold uppercase tracking-wider text-nord-3 flex items-center gap-1.5 mb-1.5 md:mb-2">
-              <MapPin size={13} className="text-nord-10" /> Total Distance
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1.5 md:mb-2">
+              <label className="text-[11px] md:text-xs font-semibold uppercase tracking-wider text-nord-3 flex items-center gap-1.5">
+                <MapPin size={13} className="text-nord-10" /> Total Distance
+              </label>
+              <button
+                type="button"
+                onClick={() => setActiveTab("map")}
+                className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-nord-10 hover:text-nord-0 bg-nord-6 hover:bg-nord-4/80 px-2 py-0.5 rounded-md transition-colors cursor-pointer"
+                title="Calculate driving distance on map"
+              >
+                <MapIcon size={11} />
+                Map
+              </button>
+            </div>
             <div className="flex items-baseline justify-between gap-2">
               <input
                 type="number"
@@ -773,6 +840,22 @@ export default function App() {
             )}
           </div>
         </footer>
+        </>
+        ) : (
+          <DistanceMapTab
+            pickup={mapPickup}
+            dropoff={mapDropoff}
+            route={mapRoute}
+            onPickupChange={setMapPickup}
+            onDropoffChange={setMapDropoff}
+            onRouteChange={setMapRoute}
+            onApplyDistance={(km) => {
+              handleTotalKmChange(String(km));
+              setActiveTab("calculator");
+            }}
+            currentCalculatorKm={totalKm}
+          />
+        )}
       </div>
 
       <div className="mt-5 sm:mt-6 flex flex-wrap items-center justify-center gap-4 sm:gap-10 text-nord-3/70 text-[11px] font-medium tracking-wide px-2">
