@@ -55,8 +55,10 @@ export default function App() {
   const quoteCardRef = useRef<HTMLDivElement>(null);
   const invoiceRef = useRef<HTMLDivElement>(null);
   const [exportingMode, setExportingMode] = useState<ExportMode | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [exportedModal, setExportedModal] = useState<{
     dataUrl: string;
+    file: File;
     filename: string;
     title: string;
   } | null>(null);
@@ -97,20 +99,30 @@ export default function App() {
 
   const getDateStamp = () => new Date().toISOString().split('T')[0];
 
-  const shareFile = async (blob: Blob, filename: string, mimeType: string, title: string) => {
-    const file = new File([blob], filename, { type: mimeType });
-    if (typeof navigator !== "undefined" && navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], title });
-      return true;
+  const dataUrlToFile = (dataUrl: string, filename: string, mimeType = "image/png"): File => {
+    const parts = dataUrl.split(",");
+    const byteString = atob(parts[1] || "");
+    const bytes = new Uint8Array(byteString.length);
+    for (let i = 0; i < byteString.length; i++) {
+      bytes[i] = byteString.charCodeAt(i);
     }
-    return false;
+    return new File([bytes], filename, { type: mimeType });
+  };
+
+  const triggerNativeShare = (file: File, title: string): Promise<boolean> => {
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        return navigator.share({ files: [file], title }).then(() => true);
+      }
+    }
+    return Promise.resolve(false);
   };
 
   const captureElementToPng = async (el: HTMLElement, backgroundColor: string) => {
-    const width = el.scrollWidth;
-    const height = el.scrollHeight;
+    const width = el.scrollWidth || el.offsetWidth;
+    const height = el.scrollHeight || el.offsetHeight;
     const pixelRatio = 2;
-    const options = {
+    const baseOptions = {
       cacheBust: true,
       backgroundColor,
       pixelRatio,
@@ -127,11 +139,12 @@ export default function App() {
         transform: 'none',
       },
     };
-    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-    if (isMobile) {
-      await toPng(el, options).catch(() => {});
+    try {
+      return await toPng(el, baseOptions);
+    } catch {
+      // Fallback for iOS Safari cross-origin stylesheet font security errors
+      return await toPng(el, { ...baseOptions, skipFonts: true });
     }
-    return toPng(el, options);
   };
 
   const handleExport = async (mode: ExportMode) => {
@@ -139,8 +152,11 @@ export default function App() {
     if (!targetEl) return;
 
     setExportingMode(mode);
+    setExportError(null);
     const dateStamp = getDateStamp();
-    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    const isMobile =
+      /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
     try {
       const bg = mode === "quote-png" ? "#E5E9F0" : "#FFFFFF";
@@ -158,9 +174,9 @@ export default function App() {
         pdf.addImage(dataUrl, "PNG", xOffset, 0, renderWidth, renderHeight, undefined, "FAST");
 
         if (isMobile) {
-          const pdfBlob = pdf.output("blob");
+          const pdfFile = new File([pdf.output("blob")], filename, { type: "application/pdf" });
           try {
-            const shared = await shareFile(pdfBlob, filename, "application/pdf", "King Tilt and Tow Quote Invoice");
+            const shared = await triggerNativeShare(pdfFile, "King Tilt and Tow Quote Invoice");
             if (shared) return;
           } catch (err) {
             if (err instanceof Error && err.name === "AbortError") return;
@@ -178,21 +194,23 @@ export default function App() {
         mode === "quote-png" ? "King Tilt and Tow Quote" : "King Tilt and Tow Quote Invoice";
 
       if (isMobile) {
-        const res = await fetch(dataUrl);
-        const blob = await res.blob();
+        const file = dataUrlToFile(dataUrl, filename, "image/png");
         try {
-          const shared = await shareFile(blob, filename, "image/png", title);
+          const shared = await triggerNativeShare(file, title);
           if (shared) return;
         } catch (err) {
           if (err instanceof Error && err.name === "AbortError") return;
         }
-        setExportedModal({ dataUrl, filename, title });
+        // Always open Save-to-Photos modal on mobile if immediate share didn't open
+        // (tapping "Save to Photos / Share" inside the modal has a fresh synchronous gesture)
+        setExportedModal({ dataUrl, file, filename, title });
         return;
       }
 
       download(dataUrl, filename);
     } catch (err) {
       console.error("Export failed:", err);
+      setExportError("Could not generate image. Please try again.");
     } finally {
       setExportingMode(null);
     }
@@ -382,7 +400,8 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-nord-5 flex flex-col items-center justify-center p-2 sm:p-4 lg:p-6">
+    <>
+    <div className="relative z-10 min-h-screen bg-nord-5 flex flex-col items-center justify-center p-2 sm:p-4 lg:p-6">
       <div 
         className="w-full max-w-[1400px] md:min-h-[calc(100vh-5rem)] bg-nord-6 rounded-2xl border border-nord-4 shadow-[0_24px_60px_-15px_rgba(46,52,64,0.2)] flex flex-col relative overflow-hidden"
       >
@@ -747,6 +766,11 @@ export default function App() {
                 {exportingMode === "invoice-pdf" ? "..." : "Invoice PDF"}
               </button>
             </div>
+            {exportError && (
+              <p className="text-[11px] text-amber-300 font-medium text-center mt-1">
+                {exportError}
+              </p>
+            )}
           </div>
         </footer>
       </div>
@@ -766,13 +790,7 @@ export default function App() {
         </div>
       </div>
 
-      {/* Off-screen Export Templates (Clean Quote Card & Formal A4 Invoice) */}
-      <div className="fixed -left-[9999px] top-0 pointer-events-none select-none" aria-hidden="true">
-        <QuoteCardExport ref={quoteCardRef} data={exportData} />
-        <FormalInvoiceExport ref={invoiceRef} data={exportData} />
-      </div>
-
-      {/* iOS / Mobile Save-to-Photos Fallback Modal */}
+      {/* iOS / Mobile Save-to-Photos Modal */}
       {exportedModal && (
         <div
           className="fixed inset-0 z-50 bg-nord-0/80 backdrop-blur-xs flex items-center justify-center p-4"
@@ -786,7 +804,7 @@ export default function App() {
               <div>
                 <h2 className="text-sm font-bold tracking-wide uppercase">{exportedModal.title}</h2>
                 <p className="text-[11px] text-nord-4/75">
-                  Tap Share → Save Image, or press &amp; hold the image below
+                  Tap Save to Photos below, or press &amp; hold the image → Save to Photos
                 </p>
               </div>
               <button
@@ -803,26 +821,21 @@ export default function App() {
               <img
                 src={exportedModal.dataUrl}
                 alt={exportedModal.title}
-                className="w-full h-auto rounded-xl border border-nord-4 shadow-sm"
+                className="w-full h-auto rounded-xl border border-nord-4 shadow-sm select-auto"
               />
             </div>
 
             <div className="p-4 bg-white border-t border-nord-4 grid grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={async () => {
-                  try {
-                    const res = await fetch(exportedModal.dataUrl);
-                    const blob = await res.blob();
-                    await shareFile(blob, exportedModal.filename, "image/png", exportedModal.title);
-                  } catch {
-                    // User cancelled or share unavailable
-                  }
+                onClick={() => {
+                  // Called synchronously with pre-built File so iOS Safari accepts the user gesture
+                  triggerNativeShare(exportedModal.file, exportedModal.title).catch(() => {});
                 }}
                 className="rounded-xl bg-nord-8 hover:bg-[#9FD0DD] text-nord-0 py-3 px-4 text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Share2 size={15} />
-                Share / Save
+                Save to Photos
               </button>
               <button
                 type="button"
@@ -837,6 +850,16 @@ export default function App() {
         </div>
       )}
     </div>
+
+    {/* Painted at (0,0) behind the opaque z-10 page so iOS WebKit never culls it */}
+    <div
+      className="fixed top-0 left-0 z-0 pointer-events-none select-none overflow-hidden max-h-screen max-w-screen"
+      aria-hidden="true"
+    >
+      <QuoteCardExport ref={quoteCardRef} data={exportData} />
+      <FormalInvoiceExport ref={invoiceRef} data={exportData} />
+    </div>
+    </>
   );
 }
 
