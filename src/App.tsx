@@ -7,9 +7,11 @@ import { useState, useMemo, useRef } from "react";
 import { 
   Truck, 
   MapPin, 
-  Info,
+  Phone,
   TrendingDown,
   Download,
+  FileText,
+  Image as ImageIcon,
   Share2,
   X,
   Coins
@@ -17,6 +19,12 @@ import {
 import { motion, AnimatePresence } from "motion/react";
 import { toPng } from "html-to-image";
 import download from "downloadjs";
+import { jsPDF } from "jspdf";
+import {
+  QuoteCardExport,
+  FormalInvoiceExport,
+  type QuoteExportData,
+} from "./components/QuoteExportTemplates";
 
 const roundToCents = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
 
@@ -31,6 +39,8 @@ const INITIAL_RATES = {
   SPECIAL_EQUIPMENT: 15.00
 };
 
+type ExportMode = "quote-png" | "invoice-png" | "invoice-pdf";
+
 export default function App() {
   const [rates, setRates] = useState(INITIAL_RATES);
   const [itemQuantities, setItemQuantities] = useState<Record<string, number>>({});
@@ -42,9 +52,14 @@ export default function App() {
   const [isTolls, setIsTolls] = useState(false);
   const [cashDiscountPercent, setCashDiscountPercent] = useState(15);
   
-  const captureRef = useRef<HTMLDivElement>(null);
-  const [isExporting, setIsExporting] = useState(false);
-  const [exportedImageUrl, setExportedImageUrl] = useState<string | null>(null);
+  const quoteCardRef = useRef<HTMLDivElement>(null);
+  const invoiceRef = useRef<HTMLDivElement>(null);
+  const [exportingMode, setExportingMode] = useState<ExportMode | null>(null);
+  const [exportedModal, setExportedModal] = useState<{
+    dataUrl: string;
+    filename: string;
+    title: string;
+  } | null>(null);
 
   const limitToOneDecimal = (value: number) => Math.trunc(value * 10 + 1e-9) / 10;
 
@@ -80,78 +95,106 @@ export default function App() {
     setCashDiscountPercent(num);
   };
 
-  const getExportFilename = () => `Towing-Quote-${new Date().toISOString().split('T')[0]}.png`;
+  const getDateStamp = () => new Date().toISOString().split('T')[0];
 
-  const shareImageDataUrl = async (dataUrl: string) => {
-    const filename = getExportFilename();
-    const res = await fetch(dataUrl);
-    const blob = await res.blob();
-    const file = new File([blob], filename, { type: "image/png" });
-
+  const shareFile = async (blob: Blob, filename: string, mimeType: string, title: string) => {
+    const file = new File([blob], filename, { type: mimeType });
     if (typeof navigator !== "undefined" && navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({
-        files: [file],
-        title: "Towing Quote",
-      });
+      await navigator.share({ files: [file], title });
       return true;
     }
     return false;
   };
 
-  const exportScreenshot = async () => {
-    if (!captureRef.current) return;
-    setIsExporting(true);
+  const captureElementToPng = async (el: HTMLElement, backgroundColor: string) => {
+    const width = el.scrollWidth;
+    const height = el.scrollHeight;
+    const pixelRatio = 2;
+    const options = {
+      cacheBust: true,
+      backgroundColor,
+      pixelRatio,
+      width,
+      height,
+      canvasWidth: Math.round(width * pixelRatio),
+      canvasHeight: Math.round(height * pixelRatio),
+      style: {
+        margin: '0',
+        width: `${width}px`,
+        height: `${height}px`,
+        maxHeight: 'none',
+        overflow: 'visible',
+        transform: 'none',
+      },
+    };
+    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    if (isMobile) {
+      await toPng(el, options).catch(() => {});
+    }
+    return toPng(el, options);
+  };
+
+  const handleExport = async (mode: ExportMode) => {
+    const targetEl = mode === "quote-png" ? quoteCardRef.current : invoiceRef.current;
+    if (!targetEl) return;
+
+    setExportingMode(mode);
+    const dateStamp = getDateStamp();
+    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+
     try {
-      const el = captureRef.current;
-      const width = el.scrollWidth;
-      const height = el.scrollHeight;
-      const pixelRatio = Math.min(window.devicePixelRatio || 2, 2);
+      const bg = mode === "quote-png" ? "#E5E9F0" : "#FFFFFF";
+      const dataUrl = await captureElementToPng(targetEl, bg);
 
-      const options = {
-        cacheBust: true,
-        backgroundColor: '#E5E9F0',
-        pixelRatio,
-        width,
-        height,
-        canvasWidth: Math.round(width * pixelRatio),
-        canvasHeight: Math.round(height * pixelRatio),
-        style: {
-          margin: '0',
-          width: `${width}px`,
-          height: `${height}px`,
-          maxHeight: 'none',
-          overflow: 'visible',
-          transform: 'none',
-          borderRadius: '16px',
-        },
-      };
+      if (mode === "invoice-pdf") {
+        const filename = `King-Tilt-and-Tow-Quote-Invoice-${dateStamp}.pdf`;
+        const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+        const pageWidth = pdf.internal.pageSize.getWidth();
+        const pageHeight = pdf.internal.pageSize.getHeight();
+        const imgAspect = targetEl.scrollHeight / targetEl.scrollWidth;
+        const renderHeight = Math.min(pageHeight, pageWidth * imgAspect);
+        const renderWidth = renderHeight / imgAspect;
+        const xOffset = (pageWidth - renderWidth) / 2;
+        pdf.addImage(dataUrl, "PNG", xOffset, 0, renderWidth, renderHeight, undefined, "FAST");
 
-      const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-      // Warm up WebKit canvas rendering on iOS so fonts/SVG paint cleanly
-      if (isMobile) {
-        await toPng(el, options).catch(() => {});
-      }
-      const dataUrl = await toPng(el, options);
-
-      if (isMobile) {
-        try {
-          const shared = await shareImageDataUrl(dataUrl);
-          if (shared) return;
-        } catch (shareErr) {
-          if (shareErr instanceof Error && shareErr.name === "AbortError") {
-            return;
+        if (isMobile) {
+          const pdfBlob = pdf.output("blob");
+          try {
+            const shared = await shareFile(pdfBlob, filename, "application/pdf", "King Tilt and Tow Quote Invoice");
+            if (shared) return;
+          } catch (err) {
+            if (err instanceof Error && err.name === "AbortError") return;
           }
         }
-        // Fallback modal: lets iPhone users press & hold to Save to Photos or tap Share with a fresh gesture
-        setExportedImageUrl(dataUrl);
+        pdf.save(filename);
         return;
       }
 
-      download(dataUrl, getExportFilename());
+      const filename =
+        mode === "quote-png"
+          ? `King-Tilt-and-Tow-Quote-${dateStamp}.png`
+          : `King-Tilt-and-Tow-Invoice-${dateStamp}.png`;
+      const title =
+        mode === "quote-png" ? "King Tilt and Tow Quote" : "King Tilt and Tow Quote Invoice";
+
+      if (isMobile) {
+        const res = await fetch(dataUrl);
+        const blob = await res.blob();
+        try {
+          const shared = await shareFile(blob, filename, "image/png", title);
+          if (shared) return;
+        } catch (err) {
+          if (err instanceof Error && err.name === "AbortError") return;
+        }
+        setExportedModal({ dataUrl, filename, title });
+        return;
+      }
+
+      download(dataUrl, filename);
     } catch (err) {
-      console.error('Export failed:', err);
+      console.error("Export failed:", err);
     } finally {
-      setIsExporting(false);
+      setExportingMode(null);
     }
   };
 
@@ -309,10 +352,38 @@ export default function App() {
     `incl. $${cashGst.toFixed(2)} GST`
   ].filter(Boolean).join(" · ");
 
+  const today = new Date();
+  const validDate = new Date(today);
+  validDate.setDate(today.getDate() + 14);
+  const formatAuDate = (d: Date) =>
+    d.toLocaleDateString("en-AU", { day: "2-digit", month: "2-digit", year: "numeric" });
+  const quoteNumber = `KTT-${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, "0")}${String(today.getDate()).padStart(2, "0")}`;
+
+  const activeServices = [
+    isAfterHours ? "After Hours" : null,
+    isRecovery ? "Winch Required" : null,
+    isSpecialEquipment ? "Special Equipment" : null,
+    isTolls ? "Tolls Included" : null,
+  ].filter(Boolean) as string[];
+
+  const exportData: QuoteExportData = {
+    totalKm,
+    activeServices,
+    pricingItems,
+    subtotal,
+    gst,
+    standardTotal,
+    cashDiscountPercent,
+    cashNetTotal,
+    cashBreakdownNote,
+    issueDate: formatAuDate(today),
+    validUntil: formatAuDate(validDate),
+    quoteNumber,
+  };
+
   return (
     <div className="min-h-screen bg-nord-5 flex flex-col items-center justify-center p-2 sm:p-4 lg:p-6">
       <div 
-        ref={captureRef}
         className="w-full max-w-[1400px] md:min-h-[calc(100vh-5rem)] bg-nord-6 rounded-2xl border border-nord-4 shadow-[0_24px_60px_-15px_rgba(46,52,64,0.2)] flex flex-col relative overflow-hidden"
       >
         {/* Header */}
@@ -323,19 +394,23 @@ export default function App() {
             </div>
             <div className="min-w-0">
               <p className="text-[10px] sm:text-xs font-medium tracking-[0.14em] uppercase text-nord-4/70 truncate">
-                Operations Management · Quoting Engine
+                King Tilt and Tow · Quoting Engine
               </p>
-              <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold tracking-tight leading-tight text-nord-6">
-                Towing Pricing <span className="text-nord-8">Calculator</span>
+              <h1 className="text-xl sm:text-3xl md:text-4xl font-extrabold tracking-tight leading-tight text-nord-6">
+                King Tilt and Tow <span className="text-nord-8">Pricing Calculator</span>
               </h1>
             </div>
           </div>
-          <div className="flex items-center justify-between sm:block sm:text-right border-t border-nord-1 pt-2.5 sm:border-t-0 sm:pt-0">
-            <p className="text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.18em] text-nord-4/60 sm:mb-1">
-              Fleet Reference
-            </p>
-            <p className="text-xs sm:text-base font-bold tracking-wide text-nord-6">
-              Hino 500 FD 1124 · Unit 08
+          <div className="flex items-center justify-between sm:flex-col sm:items-end border-t border-nord-1 pt-2.5 sm:border-t-0 sm:pt-0 gap-1">
+            <a
+              href="tel:0401888869"
+              className="inline-flex items-center gap-1.5 text-sm sm:text-lg font-extrabold font-mono text-nord-8 hover:text-[#A8D6E2] transition-colors tracking-wide"
+            >
+              <Phone size={15} className="shrink-0" />
+              0401 888 869
+            </a>
+            <p className="text-xs sm:text-sm font-semibold tracking-wide text-nord-4/80">
+              Hino 500 FD 1124 · Unit M144
             </p>
           </div>
         </header>
@@ -394,15 +469,15 @@ export default function App() {
             <div>Service Item</div>
             <div className="text-center">Qty</div>
             <div className="text-center">Unit</div>
-            <div className="text-right">Rate ($)</div>
+            <div className="text-right">Rate</div>
             <div className="pl-10">Customer Description</div>
-            <div className="text-right">Total ($)</div>
+            <div className="text-right">Total</div>
           </div>
 
           {/* Mobile Table Header */}
           <div className="flex md:hidden items-center justify-between bg-nord-5/60 text-[11px] font-semibold text-nord-3 py-3 px-5 border-b border-nord-4 uppercase tracking-wider">
             <span>Quote Breakdown</span>
-            <span>Total ($)</span>
+            <span>Total</span>
           </div>
           
           <div className="flex-1 overflow-visible md:min-h-[340px] divide-y divide-nord-4/60">
@@ -614,42 +689,72 @@ export default function App() {
             </p>
           </div>
           
-          {/* Section 4: Export Button */}
-          <div className="bg-nord-1 p-4 sm:p-5 flex items-center justify-center">
+          {/* Section 4: Export Actions */}
+          <div className="bg-nord-1 p-4 sm:p-5 flex flex-col justify-center gap-2.5">
             <button 
-              onClick={exportScreenshot}
-              disabled={isExporting}
+              type="button"
+              onClick={() => handleExport("quote-png")}
+              disabled={exportingMode !== null}
               className={`
-                w-full h-full min-h-[72px] sm:min-h-[88px] rounded-xl bg-nord-8 hover:bg-[#9FD0DD] text-nord-0 px-5 py-3.5 sm:py-4
+                w-full rounded-xl bg-nord-8 hover:bg-[#9FD0DD] text-nord-0 px-4 py-3
                 transition-all cursor-pointer active:scale-[0.98] shadow-md
-                flex flex-row md:flex-col items-center justify-center gap-3 md:gap-1.5 group/export
-                ${isExporting ? "opacity-50 cursor-not-allowed" : ""}
+                flex items-center justify-center gap-2.5 group/export
+                ${exportingMode !== null ? "opacity-50 cursor-not-allowed" : ""}
               `}
             >
-              <div className="w-9 h-9 rounded-full bg-nord-0/12 group-hover/export:bg-nord-0/18 flex items-center justify-center transition-colors shrink-0">
-                {isExporting ? (
-                  <div className="w-4 h-4 border-2 border-nord-0 border-t-transparent rounded-full animate-spin"></div>
+              <div className="w-8 h-8 rounded-full bg-nord-0/12 group-hover/export:bg-nord-0/18 flex items-center justify-center transition-colors shrink-0">
+                {exportingMode === "quote-png" ? (
+                  <div className="w-3.5 h-3.5 border-2 border-nord-0 border-t-transparent rounded-full animate-spin"></div>
                 ) : (
-                  <Download size={18} className="text-nord-0" />
+                  <Download size={16} className="text-nord-0" />
                 )}
               </div>
-              <div className="flex flex-col items-start md:items-center gap-0.5">
-                <span className="text-xs font-extrabold uppercase tracking-[0.18em] leading-none">
-                  {isExporting ? "Saving..." : "Export Quote"}
+              <div className="flex flex-col items-start gap-0.5">
+                <span className="text-xs font-extrabold uppercase tracking-[0.14em] leading-none">
+                  {exportingMode === "quote-png" ? "Saving..." : "Export Quote"}
                 </span>
                 <span className="text-[10px] font-mono font-semibold text-nord-0/65 tracking-wider">
-                  SAVE / SHARE PNG
+                  CLEAN PNG CARD
                 </span>
               </div>
             </button>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleExport("invoice-png")}
+                disabled={exportingMode !== null}
+                className={`
+                  rounded-lg bg-nord-2 hover:bg-nord-3 text-nord-6 py-2 px-2.5 text-[10px] font-bold uppercase tracking-wider
+                  transition-all cursor-pointer active:scale-[0.98] flex items-center justify-center gap-1.5 border border-nord-3/40
+                  ${exportingMode !== null ? "opacity-50 cursor-not-allowed" : ""}
+                `}
+              >
+                <ImageIcon size={12} className="text-nord-8 shrink-0" />
+                {exportingMode === "invoice-png" ? "..." : "Invoice PNG"}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExport("invoice-pdf")}
+                disabled={exportingMode !== null}
+                className={`
+                  rounded-lg bg-nord-2 hover:bg-nord-3 text-nord-6 py-2 px-2.5 text-[10px] font-bold uppercase tracking-wider
+                  transition-all cursor-pointer active:scale-[0.98] flex items-center justify-center gap-1.5 border border-nord-3/40
+                  ${exportingMode !== null ? "opacity-50 cursor-not-allowed" : ""}
+                `}
+              >
+                <FileText size={12} className="text-nord-green shrink-0" />
+                {exportingMode === "invoice-pdf" ? "..." : "Invoice PDF"}
+              </button>
+            </div>
           </div>
         </footer>
       </div>
 
       <div className="mt-5 sm:mt-6 flex flex-wrap items-center justify-center gap-4 sm:gap-10 text-nord-3/70 text-[11px] font-medium tracking-wide px-2">
         <div className="flex items-center gap-1.5">
-          <Info size={13} />
-          Service Terms Applied
+          <Phone size={13} />
+          King Tilt and Tow · 0401 888 869
         </div>
         <div className="flex items-center gap-1.5">
           <TrendingDown size={13} />
@@ -661,11 +766,17 @@ export default function App() {
         </div>
       </div>
 
+      {/* Off-screen Export Templates (Clean Quote Card & Formal A4 Invoice) */}
+      <div className="fixed -left-[9999px] top-0 pointer-events-none select-none" aria-hidden="true">
+        <QuoteCardExport ref={quoteCardRef} data={exportData} />
+        <FormalInvoiceExport ref={invoiceRef} data={exportData} />
+      </div>
+
       {/* iOS / Mobile Save-to-Photos Fallback Modal */}
-      {exportedImageUrl && (
+      {exportedModal && (
         <div
           className="fixed inset-0 z-50 bg-nord-0/80 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setExportedImageUrl(null)}
+          onClick={() => setExportedModal(null)}
         >
           <div
             className="w-full max-w-lg bg-nord-6 rounded-2xl border border-nord-4 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
@@ -673,7 +784,7 @@ export default function App() {
           >
             <div className="px-5 py-4 bg-nord-0 text-nord-6 flex items-center justify-between">
               <div>
-                <h2 className="text-sm font-bold tracking-wide uppercase">Save Quote Image</h2>
+                <h2 className="text-sm font-bold tracking-wide uppercase">{exportedModal.title}</h2>
                 <p className="text-[11px] text-nord-4/75">
                   Tap Share → Save Image, or press &amp; hold the image below
                 </p>
@@ -681,7 +792,7 @@ export default function App() {
               <button
                 type="button"
                 aria-label="Close export preview"
-                onClick={() => setExportedImageUrl(null)}
+                onClick={() => setExportedModal(null)}
                 className="w-8 h-8 rounded-lg bg-nord-1 hover:bg-nord-2 flex items-center justify-center text-nord-6 cursor-pointer"
               >
                 <X size={16} />
@@ -690,8 +801,8 @@ export default function App() {
 
             <div className="p-4 overflow-auto bg-nord-5 flex justify-center">
               <img
-                src={exportedImageUrl}
-                alt="Towing Quote Preview"
+                src={exportedModal.dataUrl}
+                alt={exportedModal.title}
                 className="w-full h-auto rounded-xl border border-nord-4 shadow-sm"
               />
             </div>
@@ -701,7 +812,9 @@ export default function App() {
                 type="button"
                 onClick={async () => {
                   try {
-                    await shareImageDataUrl(exportedImageUrl);
+                    const res = await fetch(exportedModal.dataUrl);
+                    const blob = await res.blob();
+                    await shareFile(blob, exportedModal.filename, "image/png", exportedModal.title);
                   } catch {
                     // User cancelled or share unavailable
                   }
@@ -713,7 +826,7 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => download(exportedImageUrl, getExportFilename())}
+                onClick={() => download(exportedModal.dataUrl, exportedModal.filename)}
                 className="rounded-xl bg-nord-0 hover:bg-nord-1 text-nord-6 py-3 px-4 text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Download size={15} />
