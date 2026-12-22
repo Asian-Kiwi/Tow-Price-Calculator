@@ -28,6 +28,10 @@
 }
 
 @layer base {
+  html {
+    background-color: var(--color-nord-5);
+  }
+
   body {
     @apply font-sans bg-nord-5 text-nord-0 antialiased selection:bg-nord-8/30 selection:text-nord-0;
   }
