@@ -190,10 +190,12 @@ export default function App() {
     }
   };
 
-  const handleExport = async (mode: ExportMode) => {
-    const targetEl = mode === "quote-png" ? quoteCardRef.current : invoiceRef.current;
-    if (!targetEl) return;
+  const waitForNextPaint = () =>
+    new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    );
 
+  const handleExport = async (mode: ExportMode) => {
     setExportingMode(mode);
     setExportError(null);
     const dateStamp = getDateStamp();
@@ -202,6 +204,12 @@ export default function App() {
       (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
     try {
+      await waitForNextPaint();
+      const targetEl = mode === "quote-png" ? quoteCardRef.current : invoiceRef.current;
+      if (!targetEl) {
+        throw new Error("Export template did not mount.");
+      }
+
       const bg = mode === "quote-png" ? "#E5E9F0" : "#FFFFFF";
       const dataUrl = await captureElementToPng(targetEl, bg);
 
@@ -1008,14 +1016,19 @@ export default function App() {
       )}
     </div>
 
-    {/* Painted at (0,0) behind the opaque z-10 page so iOS WebKit never culls it */}
-    <div
-      className="fixed top-0 left-0 z-0 pointer-events-none select-none overflow-hidden max-h-screen max-w-screen"
-      aria-hidden="true"
-    >
-      <QuoteCardExport ref={quoteCardRef} data={exportData} />
-      <FormalInvoiceExport ref={invoiceRef} data={exportData} />
-    </div>
+    {/* Mounted only during active export inside a 0x0 clipped container so mobile overscroll never reveals it */}
+    {exportingMode !== null && (
+      <div
+        className="fixed top-0 left-0 w-0 h-0 overflow-hidden pointer-events-none select-none -z-10"
+        aria-hidden="true"
+      >
+        {exportingMode === "quote-png" ? (
+          <QuoteCardExport ref={quoteCardRef} data={exportData} />
+        ) : (
+          <FormalInvoiceExport ref={invoiceRef} data={exportData} />
+        )}
+      </div>
+    )}
     </>
   );
 }
